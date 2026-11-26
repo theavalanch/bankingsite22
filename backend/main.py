@@ -1,0 +1,1016 @@
+import os
+import random
+import uuid
+from datetime import datetime, timedelta, timezone
+from typing import Optional
+
+from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile, status
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from sqlalchemy.orm import Session
+
+from auth import create_access_token, get_current_user, hash_secret, verify_secret
+from database import Base, SessionLocal, engine, get_db
+from models import (
+    AuditLog,
+    BankAccount,
+    KYCRecord,
+    RegistrationSession,
+    Transaction,
+    User,
+    VirtualCard,
+)
+from schemas import (
+    CardUpdateRequest,
+    ChangePasswordRequest,
+    ChangePinRequest,
+    DepositRequest,
+    LoginRequest,
+    ResendOtpRequest,
+    Step1RegisterRequest,
+    Step2VerifyOtpRequest,
+    Step4CompleteRequest,
+    Tier3UpgradeRequest,
+    TransferRequest,
+)
+from seed import generate_account_number, generate_card_number, seed_demo_data
+from tiers import TIERS, get_tier_info
+
+Base.metadata.create_all(bind=engine)
+
+UPLOAD_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "uploads", "kyc")
+os.makedirs(UPLOAD_DIR, exist_ok=True)
+
+app = FastAPI(title="Meridian Digital Bank API", version="1.0.0")
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+@app.on_event("startup")
+def on_startup():
+    db = SessionLocal()
+    try:
+        seed_demo_data(db)
+    finally:
+        db.close()
+
+
+def ensure_utc(dt: Optional[datetime]) -> Optional[datetime]:
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt
+
+
+def generate_otp() -> str:
+    return "".join(str(random.randint(0, 9)) for _ in range(6))
+
+
+def generate_tx_ref() -> str:
+    return f"TXN-{random.randint(100000, 999999)}"
+
+
+def mask_id(val: str) -> str:
+    clean = val.strip()
+    if len(clean) <= 4:
+        return "•" * len(clean)
+    return "•" * (len(clean) - 4) + clean[-4:]
+
+
+def get_transfer_usage(db: Session, user_id: int) -> tuple[float, float]:
+    now = datetime.now(timezone.utc)
+    day_ago = now - timedelta(days=1)
+    month_ago = now - timedelta(days=30)
+
+    outgoing = (
+        db.query(Transaction)
+        .filter(
+            Transaction.user_id == user_id,
+            Transaction.direction == "debit",
+            Transaction.tx_type.in_(["transfer_out", "bill_pay", "card_spend"]),
+        )
+        .all()
+    )
+    daily_used = 0.0
+    monthly_used = 0.0
+    for tx in outgoing:
+        tx_time = ensure_utc(tx.created_at)
+        if tx_time and tx_time >= month_ago:
+            monthly_used += tx.amount
+            if tx_time >= day_ago:
+                daily_used += tx.amount
+    return round(daily_used, 2), round(monthly_used, 2)
+
+
+def save_kyc_file(upload: UploadFile, prefix: str) -> str:
+    allowed_ext = {".pdf", ".png", ".jpg", ".jpeg", ".webp"}
+    ext = os.path.splitext(upload.filename or "")[1].lower()
+    if ext not in allowed_ext:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported file type '{ext}'. Upload PDF, PNG, JPG, or WEBP.",
+        )
+    safe_name = f"{prefix}_{uuid.uuid4().hex[:10]}{ext}"
+    dest = os.path.join(UPLOAD_DIR, safe_name)
+    content = upload.file.read()
+    if len(content) > 10 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="File exceeds 10MB limit.")
+    with open(dest, "wb") as f:
+        f.write(content)
+    return safe_name
+
+
+def validate_age_18_plus(dob_str: str) -> None:
+    try:
+        dob = datetime.strptime(dob_str, "%Y-%m-%d").date()
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Date of birth must be YYYY-MM-DD.")
+    today = datetime.now(timezone.utc).date()
+    age = today.year - dob.year - ((today.month, today.day) < (dob.month, dob.day))
+    if age < 18:
+        raise HTTPException(
+            status_code=400,
+            detail="You must be at least 18 years old to open an account.",
+        )
+
+
+@app.get("/api/health")
+def health():
+    return {"status": "ok", "service": "Meridian Digital Bank"}
+
+
+@app.get("/api/tiers")
+def list_tiers():
+    return {"tiers": list(TIERS.values())}
+
+
+# ---------------------------------------------------------------------------
+# 4-STEP VERIFICATION SIGN-UP FLOW
+# ---------------------------------------------------------------------------
+
+@app.post("/api/auth/register/step1")
+def register_step1(payload: Step1RegisterRequest, db: Session = Depends(get_db)):
+    email = payload.email.lower().strip()
+    if db.query(User).filter(User.email == email).first():
+        raise HTTPException(status_code=400, detail="An account with this email already exists.")
+
+    validate_age_18_plus(payload.date_of_birth)
+
+    session_id = uuid.uuid4().hex
+    email_otp = generate_otp()
+    phone_otp = generate_otp()
+    expires = datetime.now(timezone.utc) + timedelta(minutes=15)
+
+    reg = RegistrationSession(
+        id=session_id,
+        current_step=2,
+        full_name=payload.full_name.strip(),
+        email=email,
+        phone=payload.phone.strip(),
+        date_of_birth=payload.date_of_birth,
+        country=payload.country.strip(),
+        password_hash=hash_secret(payload.password),
+        email_otp=email_otp,
+        phone_otp=phone_otp,
+        otp_expires_at=expires,
+    )
+    db.add(reg)
+    db.commit()
+
+    return {
+        "session_id": session_id,
+        "next_step": 2,
+        "message": "Verification codes dispatched to your email and mobile number.",
+        # Demo hint for local testing without SMTP/SMS gateway
+        "demo_otp": {"email_otp": email_otp, "phone_otp": phone_otp},
+    }
+
+
+@app.post("/api/auth/register/resend-otp")
+def resend_otp(payload: ResendOtpRequest, db: Session = Depends(get_db)):
+    reg = db.query(RegistrationSession).filter(RegistrationSession.id == payload.session_id).first()
+    if not reg or reg.completed:
+        raise HTTPException(status_code=404, detail="Registration session not found.")
+
+    reg.email_otp = generate_otp()
+    reg.phone_otp = generate_otp()
+    reg.otp_expires_at = datetime.now(timezone.utc) + timedelta(minutes=15)
+    db.commit()
+
+    return {
+        "message": "New verification codes sent.",
+        "demo_otp": {"email_otp": reg.email_otp, "phone_otp": reg.phone_otp},
+    }
+
+
+@app.post("/api/auth/register/step2")
+def register_step2(payload: Step2VerifyOtpRequest, db: Session = Depends(get_db)):
+    reg = db.query(RegistrationSession).filter(RegistrationSession.id == payload.session_id).first()
+    if not reg or reg.completed:
+        raise HTTPException(status_code=404, detail="Registration session not found.")
+
+    exp = ensure_utc(reg.otp_expires_at)
+    if not exp or datetime.now(timezone.utc) > exp:
+        raise HTTPException(status_code=400, detail="Verification codes expired. Please resend.")
+
+    if payload.email_otp.strip() != reg.email_otp:
+        raise HTTPException(status_code=400, detail="Invalid Email OTP code.")
+    if payload.phone_otp.strip() != reg.phone_otp:
+        raise HTTPException(status_code=400, detail="Invalid SMS OTP code.")
+
+    reg.email_verified = True
+    reg.phone_verified = True
+    reg.current_step = 3
+    db.commit()
+
+    return {
+        "session_id": reg.id,
+        "next_step": 3,
+        "email_verified": True,
+        "phone_verified": True,
+        "message": "Email and phone verified. Proceed to KYC identity verification.",
+    }
+
+
+@app.post("/api/auth/register/step3-kyc")
+def register_step3_kyc(
+    session_id: str = Form(...),
+    defer_kyc: bool = Form(False),
+    id_type: Optional[str] = Form(None),
+    id_number: Optional[str] = Form(None),
+    tax_id_last4: Optional[str] = Form(None),
+    address_line: Optional[str] = Form(None),
+    city: Optional[str] = Form(None),
+    postal_code: Optional[str] = Form(None),
+    liveness_confirmed: bool = Form(False),
+    id_document: Optional[UploadFile] = File(None),
+    address_document: Optional[UploadFile] = File(None),
+    db: Session = Depends(get_db),
+):
+    reg = db.query(RegistrationSession).filter(RegistrationSession.id == session_id).first()
+    if not reg or reg.completed:
+        raise HTTPException(status_code=404, detail="Registration session not found.")
+    if not (reg.email_verified and reg.phone_verified):
+        raise HTTPException(status_code=400, detail="Complete Step 2 OTP verification first.")
+
+    if defer_kyc:
+        reg.kyc_submitted = False
+        reg.kyc_status = "unverified"
+        reg.current_step = 4
+        db.commit()
+        return {
+            "session_id": reg.id,
+            "next_step": 4,
+            "kyc_status": "unverified",
+            "projected_tier": 1,
+            "message": "KYC deferred. You will be enrolled in Tier 1 (Starter) and can verify anytime.",
+        }
+
+    # Full KYC validation
+    if not all([id_type, id_number, tax_id_last4, address_line, city, postal_code]):
+        raise HTTPException(status_code=400, detail="All KYC identity and address fields are required.")
+    if not liveness_confirmed:
+        raise HTTPException(status_code=400, detail="Liveness & biometric consent confirmation is required.")
+    if not id_document or not address_document:
+        raise HTTPException(
+            status_code=400,
+            detail="Both Government ID and Proof of Address documents are required for KYC.",
+        )
+
+    id_doc_name = save_kyc_file(id_document, f"reg_{reg.id[:8]}_id")
+    addr_doc_name = save_kyc_file(address_document, f"reg_{reg.id[:8]}_addr")
+
+    reg.id_type = id_type
+    reg.id_number = mask_id(id_number)
+    reg.tax_id_last4 = tax_id_last4[-4:]
+    reg.address_line = address_line
+    reg.city = city
+    reg.postal_code = postal_code
+    reg.id_document_path = id_doc_name
+    reg.address_document_path = addr_doc_name
+    reg.liveness_confirmed = True
+    reg.kyc_submitted = True
+    reg.kyc_status = "verified"
+    reg.current_step = 4
+    db.commit()
+
+    return {
+        "session_id": reg.id,
+        "next_step": 4,
+        "kyc_status": "verified",
+        "projected_tier": 2,
+        "message": "KYC documents verified! You qualify for Tier 2 (Verified) upon completion.",
+    }
+
+
+@app.post("/api/auth/register/step4-complete")
+def register_step4_complete(payload: Step4CompleteRequest, db: Session = Depends(get_db)):
+    reg = db.query(RegistrationSession).filter(RegistrationSession.id == payload.session_id).first()
+    if not reg or reg.completed:
+        raise HTTPException(status_code=404, detail="Registration session not found.")
+    if not (reg.email_verified and reg.phone_verified):
+        raise HTTPException(status_code=400, detail="Contact verification incomplete.")
+    if reg.current_step < 4:
+        raise HTTPException(status_code=400, detail="Complete Step 3 KYC step first.")
+    if not payload.accepted_terms:
+        raise HTTPException(status_code=400, detail="You must accept the banking terms and AML policy.")
+
+    if db.query(User).filter(User.email == reg.email).first():
+        raise HTTPException(status_code=400, detail="Account already registered.")
+
+    assigned_tier = 2 if reg.kyc_status == "verified" else 1
+
+    user = User(
+        full_name=reg.full_name,
+        email=reg.email,
+        phone=reg.phone,
+        date_of_birth=reg.date_of_birth,
+        country=reg.country,
+        password_hash=reg.password_hash,
+        pin_hash=hash_secret(payload.transaction_pin),
+        email_verified=True,
+        phone_verified=True,
+        two_factor_enabled=payload.two_factor_enabled,
+        security_question=payload.security_question,
+        security_answer_hash=hash_secret(payload.security_answer.lower().strip()),
+        tier=assigned_tier,
+        kyc_status=reg.kyc_status,
+    )
+    db.add(user)
+    db.flush()
+
+    kyc = KYCRecord(
+        user_id=user.id,
+        id_type=reg.id_type,
+        id_number_masked=reg.id_number,
+        tax_id_last4=reg.tax_id_last4,
+        address_line=reg.address_line,
+        city=reg.city,
+        postal_code=reg.postal_code,
+        id_document_name=reg.id_document_path,
+        address_document_name=reg.address_document_path,
+        liveness_confirmed=reg.liveness_confirmed,
+        status=reg.kyc_status,
+        review_notes=(
+            "Automated KYC screening passed during onboarding."
+            if reg.kyc_status == "verified"
+            else "KYC deferred during onboarding. Tier 1 limits active."
+        ),
+        verified_at=datetime.now(timezone.utc) if reg.kyc_status == "verified" else None,
+    )
+    db.add(kyc)
+
+    opening_bonus = 1500.00 if assigned_tier == 2 else 500.00
+    checking = BankAccount(
+        user_id=user.id,
+        account_type="checking",
+        account_number=generate_account_number(),
+        routing_number="021000021",
+        balance=opening_bonus,
+        currency="USD",
+        status="active",
+    )
+    db.add(checking)
+    db.flush()
+
+    db.add(
+        Transaction(
+            reference=generate_tx_ref(),
+            user_id=user.id,
+            account_id=checking.id,
+            tx_type="deposit",
+            amount=opening_bonus,
+            direction="credit",
+            counterparty="Meridian Bank Welcome Credit",
+            description=f"Tier {assigned_tier} Account Opening Credit",
+            category="Bonus & Credit",
+            status="completed",
+        )
+    )
+
+    if assigned_tier >= 2:
+        savings = BankAccount(
+            user_id=user.id,
+            account_type="savings",
+            account_number=generate_account_number(),
+            routing_number="021000021",
+            balance=0.0,
+            currency="USD",
+            status="active",
+        )
+        db.add(savings)
+
+        card_num = generate_card_number()
+        card = VirtualCard(
+            user_id=user.id,
+            account_id=checking.id,
+            card_number=card_num,
+            last4=card_num[-4:],
+            expiry="11/30",
+            cvv=str(random.randint(100, 999)),
+            card_holder=user.full_name.upper(),
+            network="VISA",
+            spending_limit=5000.0,
+            is_frozen=False,
+        )
+        db.add(card)
+
+    db.add(
+        AuditLog(
+            user_id=user.id,
+            event="ACCOUNT_CREATED",
+            detail=f"4-step verification completed. Assigned {get_tier_info(assigned_tier)['name']}.",
+        )
+    )
+
+    reg.completed = True
+    db.commit()
+
+    token = create_access_token({"sub": str(user.id)})
+    return {
+        "access_token": token,
+        "token_type": "bearer",
+        "assigned_tier": assigned_tier,
+        "kyc_status": user.kyc_status,
+        "message": f"Welcome to Meridian Bank! Assigned {get_tier_info(assigned_tier)['name']}.",
+    }
+
+
+# ---------------------------------------------------------------------------
+# AUTH & PROFILE
+# ---------------------------------------------------------------------------
+
+@app.post("/api/auth/login")
+def login(payload: LoginRequest, db: Session = Depends(get_db)):
+    user = db.query(User).filter(User.email == payload.email.lower().strip()).first()
+    if not user or not verify_secret(payload.password, user.password_hash):
+        raise HTTPException(status_code=401, detail="Invalid email or password.")
+
+    db.add(
+        AuditLog(
+            user_id=user.id,
+            event="LOGIN_SUCCESS",
+            detail="Authenticated via password & session token.",
+        )
+    )
+    db.commit()
+
+    token = create_access_token({"sub": str(user.id)})
+    return {"access_token": token, "token_type": "bearer"}
+
+
+@app.get("/api/me")
+def get_me(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    tier_info = get_tier_info(current_user.tier)
+    daily_used, monthly_used = get_transfer_usage(db, current_user.id)
+    kyc = current_user.kyc_record
+
+    accounts = [
+        {
+            "id": a.id,
+            "account_type": a.account_type,
+            "account_number": a.account_number,
+            "routing_number": a.routing_number,
+            "balance": round(a.balance, 2),
+            "currency": a.currency,
+            "status": a.status,
+        }
+        for a in current_user.accounts
+    ]
+
+    cards = [
+        {
+            "id": c.id,
+            "account_id": c.account_id,
+            "card_number": c.card_number,
+            "last4": c.last4,
+            "expiry": c.expiry,
+            "cvv": c.cvv,
+            "card_holder": c.card_holder,
+            "network": c.network,
+            "spending_limit": c.spending_limit,
+            "is_frozen": c.is_frozen,
+        }
+        for c in current_user.cards
+    ]
+
+    logs = (
+        db.query(AuditLog)
+        .filter(AuditLog.user_id == current_user.id)
+        .order_by(AuditLog.created_at.desc())
+        .limit(12)
+        .all()
+    )
+
+    return {
+        "user": {
+            "id": current_user.id,
+            "full_name": current_user.full_name,
+            "email": current_user.email,
+            "phone": current_user.phone,
+            "date_of_birth": current_user.date_of_birth,
+            "country": current_user.country,
+            "email_verified": current_user.email_verified,
+            "phone_verified": current_user.phone_verified,
+            "two_factor_enabled": current_user.two_factor_enabled,
+            "tier": current_user.tier,
+            "kyc_status": current_user.kyc_status,
+            "created_at": current_user.created_at,
+        },
+        "tier_info": tier_info,
+        "limits_usage": {
+            "daily_used": daily_used,
+            "daily_limit": tier_info["daily_transfer_limit"],
+            "monthly_used": monthly_used,
+            "monthly_limit": tier_info["monthly_transfer_limit"],
+        },
+        "kyc": {
+            "status": kyc.status if kyc else current_user.kyc_status,
+            "id_type": kyc.id_type if kyc else None,
+            "id_number_masked": kyc.id_number_masked if kyc else None,
+            "tax_id_last4": kyc.tax_id_last4 if kyc else None,
+            "address_line": kyc.address_line if kyc else None,
+            "city": kyc.city if kyc else None,
+            "postal_code": kyc.postal_code if kyc else None,
+            "id_document_name": kyc.id_document_name if kyc else None,
+            "address_document_name": kyc.address_document_name if kyc else None,
+            "liveness_confirmed": kyc.liveness_confirmed if kyc else False,
+            "edd_status": kyc.edd_status if kyc else "not_submitted",
+            "employment_status": kyc.employment_status if kyc else None,
+            "annual_income_band": kyc.annual_income_band if kyc else None,
+            "source_of_funds": kyc.source_of_funds if kyc else None,
+            "review_notes": kyc.review_notes if kyc else None,
+            "verified_at": kyc.verified_at if kyc else None,
+        },
+        "accounts": accounts,
+        "cards": cards,
+        "audit_logs": [
+            {
+                "id": log.id,
+                "event": log.event,
+                "detail": log.detail,
+                "created_at": log.created_at,
+            }
+            for log in logs
+        ],
+    }
+
+
+# ---------------------------------------------------------------------------
+# TRANSACTIONS & TRANSFERS (WITH TIER & PIN ENFORCEMENT)
+# ---------------------------------------------------------------------------
+
+@app.get("/api/transactions")
+def list_transactions(
+    account_id: Optional[int] = None,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    q = db.query(Transaction).filter(Transaction.user_id == current_user.id)
+    if account_id:
+        q = q.filter(Transaction.account_id == account_id)
+    txs = q.order_by(Transaction.created_at.desc()).limit(100).all()
+    return {
+        "transactions": [
+            {
+                "id": t.id,
+                "reference": t.reference,
+                "account_id": t.account_id,
+                "tx_type": t.tx_type,
+                "amount": round(t.amount, 2),
+                "direction": t.direction,
+                "counterparty": t.counterparty,
+                "description": t.description,
+                "category": t.category,
+                "status": t.status,
+                "created_at": t.created_at,
+            }
+            for t in txs
+        ]
+    }
+
+
+@app.post("/api/transactions/deposit")
+def deposit_funds(
+    payload: DepositRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    account = (
+        db.query(BankAccount)
+        .filter(BankAccount.id == payload.account_id, BankAccount.user_id == current_user.id)
+        .first()
+    )
+    if not account:
+        raise HTTPException(status_code=404, detail="Account not found.")
+
+    tier_info = get_tier_info(current_user.tier)
+    total_balance = sum(a.balance for a in current_user.accounts)
+    max_bal = tier_info["max_balance"]
+    if max_bal is not None and total_balance + payload.amount > max_bal:
+        raise HTTPException(
+            status_code=403,
+            detail=f"{tier_info['name']} max total balance is ${max_bal:,.2f}. Upgrade your tier to deposit more.",
+        )
+
+    account.balance = round(account.balance + payload.amount, 2)
+    tx = Transaction(
+        reference=generate_tx_ref(),
+        user_id=current_user.id,
+        account_id=account.id,
+        tx_type="deposit",
+        amount=round(payload.amount, 2),
+        direction="credit",
+        counterparty=payload.source,
+        description=f"Deposit via {payload.source}",
+        category="Deposit",
+        status="completed",
+    )
+    db.add(tx)
+    db.commit()
+
+    return {
+        "message": f"Deposited ${payload.amount:,.2f} into {account.account_type.title()} account.",
+        "new_balance": account.balance,
+        "reference": tx.reference,
+    }
+
+
+@app.post("/api/transactions/transfer")
+def transfer_funds(
+    payload: TransferRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if not verify_secret(payload.pin, current_user.pin_hash):
+        raise HTTPException(status_code=403, detail="Invalid 4-digit Transaction PIN.")
+
+    from_acc = (
+        db.query(BankAccount)
+        .filter(
+            BankAccount.id == payload.from_account_id,
+            BankAccount.user_id == current_user.id,
+        )
+        .first()
+    )
+    if not from_acc:
+        raise HTTPException(status_code=404, detail="Source account not found.")
+
+    amount = round(payload.amount, 2)
+    if from_acc.balance < amount:
+        raise HTTPException(status_code=400, detail="Insufficient funds in source account.")
+
+    # Enforce Tier limits for external / P2P transfers
+    if payload.transfer_mode in ("p2p", "external_wire"):
+        if payload.transfer_mode == "external_wire" and current_user.tier < 2:
+            raise HTTPException(
+                status_code=403,
+                detail="External Wire/ACH transfers require Tier 2 (Verified) KYC status.",
+            )
+        tier_info = get_tier_info(current_user.tier)
+        daily_used, monthly_used = get_transfer_usage(db, current_user.id)
+        if daily_used + amount > tier_info["daily_transfer_limit"]:
+            raise HTTPException(
+                status_code=403,
+                detail=(
+                    f"Exceeds {tier_info['name']} daily limit of "
+                    f"${tier_info['daily_transfer_limit']:,.2f} (used ${daily_used:,.2f} today)."
+                ),
+            )
+        if monthly_used + amount > tier_info["monthly_transfer_limit"]:
+            raise HTTPException(
+                status_code=403,
+                detail=(
+                    f"Exceeds {tier_info['name']} monthly limit of "
+                    f"${tier_info['monthly_transfer_limit']:,.2f}."
+                ),
+            )
+
+    ref = generate_tx_ref()
+
+    if payload.transfer_mode == "internal":
+        if not payload.to_account_id or payload.to_account_id == from_acc.id:
+            raise HTTPException(status_code=400, detail="Select a different destination account.")
+        to_acc = (
+            db.query(BankAccount)
+            .filter(
+                BankAccount.id == payload.to_account_id,
+                BankAccount.user_id == current_user.id,
+            )
+            .first()
+        )
+        if not to_acc:
+            raise HTTPException(status_code=404, detail="Destination account not found.")
+
+        from_acc.balance = round(from_acc.balance - amount, 2)
+        to_acc.balance = round(to_acc.balance + amount, 2)
+
+        db.add(
+            Transaction(
+                reference=ref,
+                user_id=current_user.id,
+                account_id=from_acc.id,
+                tx_type="transfer_out",
+                amount=amount,
+                direction="debit",
+                counterparty=f"Meridian {to_acc.account_type.title()}",
+                description=payload.description or "Internal Transfer",
+                category="Internal Transfer",
+                status="completed",
+            )
+        )
+        db.add(
+            Transaction(
+                reference=f"{ref}-IN",
+                user_id=current_user.id,
+                account_id=to_acc.id,
+                tx_type="transfer_in",
+                amount=amount,
+                direction="credit",
+                counterparty=f"Meridian {from_acc.account_type.title()}",
+                description=payload.description or "Internal Transfer",
+                category="Internal Transfer",
+                status="completed",
+            )
+        )
+        db.commit()
+        return {"message": f"Transferred ${amount:,.2f} internally.", "reference": ref}
+
+    if payload.transfer_mode == "p2p":
+        ident = (payload.recipient_identifier or "").strip()
+        if not ident:
+            raise HTTPException(status_code=400, detail="Recipient email or account number required.")
+
+        recipient_acc = (
+            db.query(BankAccount).filter(BankAccount.account_number == ident).first()
+        )
+        if not recipient_acc:
+            rec_user = db.query(User).filter(User.email == ident.lower()).first()
+            if rec_user and rec_user.accounts:
+                recipient_acc = rec_user.accounts[0]
+
+        from_acc.balance = round(from_acc.balance - amount, 2)
+        counterparty_label = payload.recipient_name or ident
+
+        if recipient_acc and recipient_acc.user_id != current_user.id:
+            recipient_acc.balance = round(recipient_acc.balance + amount, 2)
+            counterparty_label = recipient_acc.user.full_name
+            db.add(
+                Transaction(
+                    reference=f"{ref}-RCV",
+                    user_id=recipient_acc.user_id,
+                    account_id=recipient_acc.id,
+                    tx_type="transfer_in",
+                    amount=amount,
+                    direction="credit",
+                    counterparty=current_user.full_name,
+                    description=payload.description or "Instant P2P Transfer",
+                    category="P2P Transfer",
+                    status="completed",
+                )
+            )
+
+        db.add(
+            Transaction(
+                reference=ref,
+                user_id=current_user.id,
+                account_id=from_acc.id,
+                tx_type="transfer_out",
+                amount=amount,
+                direction="debit",
+                counterparty=counterparty_label,
+                description=payload.description or "Instant P2P Transfer",
+                category="P2P Transfer",
+                status="completed",
+            )
+        )
+        db.commit()
+        return {"message": f"Sent ${amount:,.2f} to {counterparty_label}.", "reference": ref}
+
+    # external_wire
+    dest_name = payload.recipient_name or payload.recipient_identifier or "External Beneficiary"
+    from_acc.balance = round(from_acc.balance - amount, 2)
+    db.add(
+        Transaction(
+            reference=ref,
+            user_id=current_user.id,
+            account_id=from_acc.id,
+            tx_type="transfer_out",
+            amount=amount,
+            direction="debit",
+            counterparty=dest_name,
+            description=payload.description or "External Wire / ACH",
+            category="Wire Transfer",
+            status="completed",
+        )
+    )
+    db.commit()
+    return {"message": f"Wire transfer of ${amount:,.2f} to {dest_name} completed.", "reference": ref}
+
+
+# ---------------------------------------------------------------------------
+# VIRTUAL CARDS
+# ---------------------------------------------------------------------------
+
+@app.patch("/api/cards/{card_id}")
+def update_card(
+    card_id: int,
+    payload: CardUpdateRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    card = (
+        db.query(VirtualCard)
+        .filter(VirtualCard.id == card_id, VirtualCard.user_id == current_user.id)
+        .first()
+    )
+    if not card:
+        raise HTTPException(status_code=404, detail="Card not found.")
+
+    if payload.is_frozen is not None:
+        card.is_frozen = payload.is_frozen
+    if payload.spending_limit is not None:
+        card.spending_limit = round(payload.spending_limit, 2)
+    db.commit()
+    return {"message": "Card settings updated.", "is_frozen": card.is_frozen, "spending_limit": card.spending_limit}
+
+
+# ---------------------------------------------------------------------------
+# KYC & TIER UPGRADES
+# ---------------------------------------------------------------------------
+
+@app.post("/api/kyc/submit")
+def submit_kyc_post_signup(
+    id_type: str = Form(...),
+    id_number: str = Form(...),
+    tax_id_last4: str = Form(...),
+    address_line: str = Form(...),
+    city: str = Form(...),
+    postal_code: str = Form(...),
+    liveness_confirmed: bool = Form(...),
+    id_document: UploadFile = File(...),
+    address_document: UploadFile = File(...),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if not liveness_confirmed:
+        raise HTTPException(status_code=400, detail="Liveness confirmation is required.")
+
+    id_doc_name = save_kyc_file(id_document, f"user_{current_user.id}_id")
+    addr_doc_name = save_kyc_file(address_document, f"user_{current_user.id}_addr")
+
+    kyc = current_user.kyc_record
+    if not kyc:
+        kyc = KYCRecord(user_id=current_user.id)
+        db.add(kyc)
+
+    kyc.id_type = id_type
+    kyc.id_number_masked = mask_id(id_number)
+    kyc.tax_id_last4 = tax_id_last4[-4:]
+    kyc.address_line = address_line
+    kyc.city = city
+    kyc.postal_code = postal_code
+    kyc.id_document_name = id_doc_name
+    kyc.address_document_name = addr_doc_name
+    kyc.liveness_confirmed = True
+    kyc.status = "verified"
+    kyc.review_notes = "KYC documents verified. Upgraded to Tier 2 (Verified)."
+    kyc.verified_at = datetime.now(timezone.utc)
+
+    current_user.kyc_status = "verified"
+    if current_user.tier < 2:
+        current_user.tier = 2
+
+        # Provision Savings & Virtual Card if missing
+        has_savings = any(a.account_type == "savings" for a in current_user.accounts)
+        if not has_savings:
+            db.add(
+                BankAccount(
+                    user_id=current_user.id,
+                    account_type="savings",
+                    account_number=generate_account_number(),
+                    routing_number="021000021",
+                    balance=0.0,
+                    currency="USD",
+                    status="active",
+                )
+            )
+        if not current_user.cards and current_user.accounts:
+            card_num = generate_card_number()
+            db.add(
+                VirtualCard(
+                    user_id=current_user.id,
+                    account_id=current_user.accounts[0].id,
+                    card_number=card_num,
+                    last4=card_num[-4:],
+                    expiry="11/30",
+                    cvv=str(random.randint(100, 999)),
+                    card_holder=current_user.full_name.upper(),
+                    network="VISA",
+                    spending_limit=5000.0,
+                    is_frozen=False,
+                )
+            )
+
+    db.add(
+        AuditLog(
+            user_id=current_user.id,
+            event="KYC_UPGRADED_TIER_2",
+            detail="Identity & Address KYC verified. Account upgraded to Tier 2 (Verified).",
+        )
+    )
+    db.commit()
+    return {"message": "KYC verified! Your account is now Tier 2 (Verified).", "tier": current_user.tier}
+
+
+@app.post("/api/kyc/upgrade-tier3")
+def upgrade_tier3(
+    payload: Tier3UpgradeRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if current_user.kyc_status != "verified" or current_user.tier < 2:
+        raise HTTPException(
+            status_code=400,
+            detail="Complete Tier 2 Identity KYC verification before applying for Tier 3.",
+        )
+
+    kyc = current_user.kyc_record
+    kyc.employment_status = payload.employment_status
+    kyc.annual_income_band = payload.annual_income_band
+    kyc.source_of_funds = payload.source_of_funds
+    kyc.edd_status = "verified"
+    kyc.review_notes = "Enhanced Due Diligence (EDD) verified. Premier Tier 3 granted."
+
+    current_user.tier = 3
+    db.add(
+        AuditLog(
+            user_id=current_user.id,
+            event="TIER_3_PREMIER_GRANTED",
+            detail="Enhanced Due Diligence (EDD) approved. Upgraded to Tier 3 (Premier).",
+        )
+    )
+    db.commit()
+    return {"message": "Congratulations! Upgraded to Tier 3 — Premier.", "tier": 3}
+
+
+# ---------------------------------------------------------------------------
+# SECURITY SETTINGS
+# ---------------------------------------------------------------------------
+
+@app.post("/api/security/change-pin")
+def change_pin(
+    payload: ChangePinRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if not verify_secret(payload.current_pin, current_user.pin_hash):
+        raise HTTPException(status_code=403, detail="Current PIN is incorrect.")
+    current_user.pin_hash = hash_secret(payload.new_pin)
+    db.add(AuditLog(user_id=current_user.id, event="PIN_CHANGED", detail="Transaction PIN updated."))
+    db.commit()
+    return {"message": "Transaction PIN updated."}
+
+
+@app.post("/api/security/change-password")
+def change_password(
+    payload: ChangePasswordRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if not verify_secret(payload.current_password, current_user.password_hash):
+        raise HTTPException(status_code=403, detail="Current password is incorrect.")
+    current_user.password_hash = hash_secret(payload.new_password)
+    db.add(AuditLog(user_id=current_user.id, event="PASSWORD_CHANGED", detail="Account password updated."))
+    db.commit()
+    return {"message": "Password updated."}
+
+
+# ---------------------------------------------------------------------------
+# PRODUCTION SPA SERVING (serves built React frontend when present)
+# ---------------------------------------------------------------------------
+
+FRONTEND_DIST = os.path.abspath(
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "frontend", "dist")
+)
+if os.path.isdir(FRONTEND_DIST):
+    assets_dir = os.path.join(FRONTEND_DIST, "assets")
+    if os.path.isdir(assets_dir):
+        app.mount("/assets", StaticFiles(directory=assets_dir), name="assets")
+
+    @app.get("/{full_path:path}")
+    def serve_spa(full_path: str):
+        if full_path.startswith("api/"):
+            raise HTTPException(status_code=404, detail="API endpoint not found.")
+        candidate = os.path.join(FRONTEND_DIST, full_path)
+        if full_path and os.path.isfile(candidate):
+            return FileResponse(candidate)
+        return FileResponse(os.path.join(FRONTEND_DIST, "index.html"))

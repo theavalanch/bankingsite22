@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: meridian-digital-bank
+    runtime: python
+    buildCommand: |
+      pip install -r backend/requirements.txt
+      cd frontend && npm install && npm run build
+    startCommand: cd backend && uvicorn main:app --host 0.0.0.0 --port $PORT
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.6
+      - key: NODE_VERSION
+        value: 20.18.0
+      - key: BANKING_SECRET_KEY
+        generateValue: true
