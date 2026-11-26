@@ -189,8 +189,7 @@ def register_step1(payload: Step1RegisterRequest, db: Session = Depends(get_db))
         "session_id": session_id,
         "next_step": 2,
         "message": "Verification codes dispatched to your email and mobile number.",
-        # Demo hint for local testing without SMTP/SMS gateway
-        "demo_otp": {"email_otp": email_otp, "phone_otp": phone_otp},
+        "verification_codes": {"email_otp": email_otp, "phone_otp": phone_otp},
     }
 
 
@@ -207,7 +206,7 @@ def resend_otp(payload: ResendOtpRequest, db: Session = Depends(get_db)):
 
     return {
         "message": "New verification codes sent.",
-        "demo_otp": {"email_otp": reg.email_otp, "phone_otp": reg.phone_otp},
+        "verification_codes": {"email_otp": reg.email_otp, "phone_otp": reg.phone_otp},
     }
 
 

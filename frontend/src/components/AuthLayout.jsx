@@ -1,12 +1,12 @@
 import React from "react";
-import { ShieldCheck, Lock, Landmark, CheckCircle2 } from "lucide-react";
+import { ShieldCheck, Lock, Landmark, CheckCircle2, ArrowLeft } from "lucide-react";
 
-export default function AuthLayout({ children }) {
+export default function AuthLayout({ children, onBackToHome }) {
   return (
     <div className="auth-shell">
-      <aside className="auth-aside">
+      <aside className="auth-aside" style={{ background: "linear-gradient(165deg, #061636 0%, #0d2b6b 55%, #1d4ed8 100%)" }}>
         <div>
-          <div className="brand-mark">
+          <div className="brand-mark" style={{ cursor: onBackToHome ? "pointer" : "default" }} onClick={onBackToHome}>
             <div className="brand-icon">
               <Landmark size={20} />
             </div>
@@ -61,7 +61,21 @@ export default function AuthLayout({ children }) {
         </div>
       </aside>
 
-      <main className="auth-main">{children}</main>
+      <main className="auth-main" style={{ flexDirection: "column", gap: 12 }}>
+        {onBackToHome && (
+          <div style={{ width: "100%", maxWidth: 620 }}>
+            <button
+              type="button"
+              onClick={onBackToHome}
+              className="btn btn-secondary"
+              style={{ padding: "6px 12px", fontSize: "0.82rem" }}
+            >
+              <ArrowLeft size={14} /> Back to Home
+            </button>
+          </div>
+        )}
+        {children}
+      </main>
     </div>
   );
 }

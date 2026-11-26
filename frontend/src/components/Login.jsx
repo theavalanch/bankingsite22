@@ -26,7 +26,7 @@ export default function Login({ onSuccess, onSwitchToSignup }) {
     }
   }
 
-  async function loginDemo() {
+  async function loginVirtualClient() {
     setError("");
     setLoading(true);
     try {
@@ -121,17 +121,17 @@ export default function Login({ onSuccess, onSwitchToSignup }) {
         }}
       >
         <div style={{ fontSize: "0.8rem", fontWeight: 600, color: "var(--text-secondary)", marginBottom: 8 }}>
-          Quick Demo Access (Tier 2 Verified • PIN: <span className="mono">4821</span>)
+          Instant Virtual Client Access (Tier 2 Verified • PIN: <span className="mono">4821</span>)
         </div>
         <button
           type="button"
           className="btn btn-secondary"
-          onClick={loginDemo}
+          onClick={loginVirtualClient}
           disabled={loading}
           style={{ width: "100%", fontSize: "0.85rem" }}
         >
           <Sparkles size={15} color="#2563eb" />
-          Sign in as Demo Client (Alex Mercer)
+          Sign in as Alex Mercer (Virtual Account)
         </button>
       </div>
 

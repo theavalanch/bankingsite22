@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import { apiRequest, getToken, setToken } from "./api";
 import AuthLayout from "./components/AuthLayout";
+import LandingPage from "./components/LandingPage";
 import Login from "./components/Login";
 import SignupWizard from "./components/SignupWizard";
 import Dashboard from "./components/Dashboard";
@@ -27,7 +28,7 @@ const NAV = [
 ];
 
 export default function App() {
-  const [authMode, setAuthMode] = useState("login"); // login | signup
+  const [authMode, setAuthMode] = useState("landing"); // landing | login | signup
   const [page, setPage] = useState("overview");
   const [profile, setProfile] = useState(null);
   const [transactions, setTransactions] = useState([]);
@@ -74,8 +75,16 @@ export default function App() {
   }
 
   if (!profile) {
+    if (authMode === "landing") {
+      return (
+        <LandingPage
+          onOpenSignup={() => setAuthMode("signup")}
+          onOpenLogin={() => setAuthMode("login")}
+        />
+      );
+    }
     return (
-      <AuthLayout>
+      <AuthLayout onBackToHome={() => setAuthMode("landing")}>
         {authMode === "login" ? (
           <Login
             onSuccess={loadData}

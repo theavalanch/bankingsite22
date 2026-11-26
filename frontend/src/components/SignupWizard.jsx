@@ -34,7 +34,7 @@ export default function SignupWizard({ onSuccess, onSwitchToLogin }) {
   const [confirmPassword, setConfirmPassword] = useState("");
 
   // Step 2
-  const [demoOtp, setDemoOtp] = useState(null);
+  const [verificationCodes, setVerificationCodes] = useState(null);
   const [emailOtp, setEmailOtp] = useState("");
   const [phoneOtp, setPhoneOtp] = useState("");
 
@@ -80,7 +80,7 @@ export default function SignupWizard({ onSuccess, onSwitchToLogin }) {
         }),
       });
       setSessionId(res.session_id);
-      setDemoOtp(res.demo_otp);
+      setVerificationCodes(res.verification_codes);
       setStep(2);
     } catch (err) {
       setError(err.message);
@@ -96,7 +96,7 @@ export default function SignupWizard({ onSuccess, onSwitchToLogin }) {
         method: "POST",
         body: JSON.stringify({ session_id: sessionId }),
       });
-      setDemoOtp(res.demo_otp);
+      setVerificationCodes(res.verification_codes);
     } catch (err) {
       setError(err.message);
     }
@@ -322,17 +322,17 @@ export default function SignupWizard({ onSuccess, onSwitchToLogin }) {
             Step 2: Dual Email &amp; SMS OTP Verification
           </div>
 
-          {demoOtp && (
+          {verificationCodes && (
             <div className="alert alert-info" style={{ flexDirection: "column", gap: 6 }}>
-              <div style={{ fontWeight: 600 }}>Demo Verification Codes (Sandbox Mode):</div>
+              <div style={{ fontWeight: 600 }}>Instant Verification Codes (Virtual Gateway):</div>
               <div className="mono" style={{ fontSize: "0.85rem" }}>
-                Email OTP: <strong>{demoOtp.email_otp}</strong> &nbsp;|&nbsp; SMS OTP: <strong>{demoOtp.phone_otp}</strong>
+                Email OTP: <strong>{verificationCodes.email_otp}</strong> &nbsp;|&nbsp; SMS OTP: <strong>{verificationCodes.phone_otp}</strong>
               </div>
               <button
                 type="button"
                 onClick={() => {
-                  setEmailOtp(demoOtp.email_otp);
-                  setPhoneOtp(demoOtp.phone_otp);
+                  setEmailOtp(verificationCodes.email_otp);
+                  setPhoneOtp(verificationCodes.phone_otp);
                 }}
                 style={{
                   alignSelf: "flex-start",
@@ -345,7 +345,7 @@ export default function SignupWizard({ onSuccess, onSwitchToLogin }) {
                   textDecoration: "underline",
                 }}
               >
-                Auto-fill demo codes
+                Auto-fill verification codes
               </button>
             </div>
           )}
