@@ -22,17 +22,18 @@ import Security from "./components/Security";
 const NAV = [
   { id: "overview", label: "Overview", shortLabel: "Home", icon: LayoutDashboard },
   { id: "transfers", label: "Transfers & Deposit", shortLabel: "Transfer", icon: ArrowRightLeft },
-  { id: "cards", label: "Virtual Cards", shortLabel: "Cards", icon: CreditCard },
+  { id: "cards", label: "Cards", shortLabel: "Cards", icon: CreditCard },
   { id: "kyc", label: "KYC & Account Tiers", shortLabel: "KYC/Tier", icon: ShieldCheck },
   { id: "security", label: "Security & Audit", shortLabel: "Security", icon: Lock },
 ];
 
 export default function App() {
-  const [authMode, setAuthMode] = useState("landing"); // landing | login | signup
+  const resetToken = new URLSearchParams(window.location.hash.slice(1)).get("reset_token");
+  const [authMode, setAuthMode] = useState(resetToken ? "login" : "landing"); // landing | login | signup
   const [page, setPage] = useState("overview");
   const [profile, setProfile] = useState(null);
   const [transactions, setTransactions] = useState([]);
-  const [loading, setLoading] = useState(Boolean(getToken()));
+  const [loading, setLoading] = useState(Boolean(getToken()) && !resetToken);
 
   const loadData = useCallback(async () => {
     if (!getToken()) {
@@ -57,8 +58,10 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    loadData();
-  }, [loadData]);
+    if (!resetToken) {
+      loadData();
+    }
+  }, [loadData, resetToken]);
 
   function handleLogout() {
     setToken(null);
@@ -66,10 +69,31 @@ export default function App() {
     setPage("overview");
   }
 
+  function clearResetTokenFromUrl() {
+    const url = new URL(window.location.href);
+    const hashParams = new URLSearchParams(url.hash.slice(1));
+    hashParams.delete("reset_token");
+    url.hash = hashParams.toString();
+    window.history.replaceState({}, "", url);
+  }
+
+  function handleCancelPasswordReset() {
+    clearResetTokenFromUrl();
+    setAuthMode("login");
+  }
+
+  function handlePasswordReset() {
+    clearResetTokenFromUrl();
+    setToken(null);
+    setProfile(null);
+    setLoading(false);
+    setAuthMode("login");
+  }
+
   if (loading && !profile) {
     return (
       <div style={{ minHeight: "100vh", display: "grid", placeItems: "center", color: "var(--text-secondary)" }}>
-        Loading Meridian Digital Bank...
+        Loading Meridian Bank...
       </div>
     );
   }
@@ -89,6 +113,9 @@ export default function App() {
           <Login
             onSuccess={loadData}
             onSwitchToSignup={() => setAuthMode("signup")}
+            resetToken={resetToken}
+            onPasswordReset={handlePasswordReset}
+            onCancelPasswordReset={handleCancelPasswordReset}
           />
         ) : (
           <SignupWizard

@@ -634,7 +634,7 @@ export default function SignupWizard({ onSuccess, onSwitchToLogin }) {
               checked={acceptedTerms}
               onChange={(e) => setAcceptedTerms(e.target.checked)}
             />
-            I accept the Meridian Digital Bank Deposit Agreement, Electronic Disclosure, and AML/KYC Policy.
+            I accept the Meridian Bank Deposit Agreement, Electronic Disclosure, and AML/KYC Policy.
           </label>
 
           <button className="btn btn-primary" type="submit" disabled={loading} style={{ width: "100%" }}>

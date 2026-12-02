@@ -18,12 +18,12 @@ import {
 const FEATURES = [
   {
     icon: CreditCard,
-    title: "Instant Virtual VISA Cards",
-    desc: "Issue virtual debit cards the moment your KYC is verified. Freeze or unfreeze in one tap and set custom monthly spending limits.",
+    title: "Instant VISA Debit Cards",
+    desc: "Get a debit card as soon as your KYC is verified. Freeze or unfreeze it in one tap and set custom monthly spending limits.",
   },
   {
     icon: TrendingUp,
-    title: "High-Yield Virtual Savings",
+    title: "High-Yield Savings",
     desc: "Earn up to 4.85% APY on your savings balance with instant internal transfers between your Checking and Savings accounts.",
   },
   {
@@ -71,7 +71,7 @@ const ONBOARDING_STEPS = [
     step: "04",
     icon: KeyRound,
     title: "PIN & Tier Activation",
-    desc: "Set your 4-digit Transaction PIN, security question, and receive your assigned Tier & virtual accounts.",
+    desc: "Set your 4-digit Transaction PIN, security question, and receive your assigned tier and bank accounts.",
   },
 ];
 
@@ -84,7 +84,7 @@ const TIER_CARDS = [
     apy: "1.50% APY",
     featured: false,
     items: [
-      "Virtual Checking Account",
+      "Checking Account",
       "Email & SMS OTP Verified",
       "Instant P2P Transfers",
       "Upgrade to Tier 2 Anytime",
@@ -99,7 +99,7 @@ const TIER_CARDS = [
     featured: true,
     items: [
       "Checking + High-Yield Savings",
-      "Instant Virtual VISA Debit Card",
+      "Instant VISA Debit Card",
       "External ACH & Wire Transfers",
       "Full Government ID & Address KYC",
     ],
@@ -130,7 +130,7 @@ export default function LandingPage({ onOpenSignup, onOpenLogin }) {
             <div className="brand-icon">
               <Landmark size={20} />
             </div>
-            <span>Meridian Digital Bank</span>
+            <span>Meridian Bank</span>
           </div>
 
           <nav className="landing-links">
@@ -155,17 +155,17 @@ export default function LandingPage({ onOpenSignup, onOpenLogin }) {
         <div className="landing-container landing-hero-grid">
           <div>
             <span className="hero-pill">
-              <Zap size={14} /> Virtual Banking • 4-Step Verified Onboarding
+              <Zap size={14} /> Modern Banking • 4-Step Verified Onboarding
             </span>
             <h1 className="hero-title">
-              Virtual Banking Engineered for Verified Speed &amp; Trust.
+              Banking Engineered for Verified Speed &amp; Trust.
             </h1>
             <p className="hero-subtitle">
-              Open a full-featured virtual checking and high-yield savings account in minutes. Complete our 4-step KYC verification to unlock instant virtual VISA cards, PIN-secured transfers, and tiered banking limits up to $100,000/day.
+              Open checking and high-yield savings accounts in minutes. Complete our 4-step KYC verification to unlock VISA debit cards, PIN-secured transfers, and tiered banking limits up to $100,000/day.
             </p>
             <div className="hero-actions">
               <button type="button" className="btn hero-btn-primary" onClick={onOpenSignup}>
-                Open Virtual Account <ArrowRight size={17} />
+                Open Bank Account <ArrowRight size={17} />
               </button>
               <button type="button" className="btn hero-btn-ghost" onClick={onOpenLogin}>
                 Client Sign In
@@ -174,16 +174,16 @@ export default function LandingPage({ onOpenSignup, onOpenLogin }) {
             <div className="hero-trust-row">
               <span><CheckCircle2 size={15} color="#38bdf8" /> 256-Bit Encrypted</span>
               <span><CheckCircle2 size={15} color="#38bdf8" /> Instant KYC Tiers</span>
-              <span><CheckCircle2 size={15} color="#38bdf8" /> Virtual VISA Cards</span>
+              <span><CheckCircle2 size={15} color="#38bdf8" /> VISA Debit Cards</span>
             </div>
           </div>
 
-          {/* Visual Virtual Banking Preview */}
+          {/* Account Preview */}
           <div className="hero-preview-card">
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 18 }}>
               <div>
                 <div style={{ fontSize: "0.72rem", color: "#93c5fd", textTransform: "uppercase", letterSpacing: "0.08em" }}>
-                  Consolidated Virtual Balance
+                  Consolidated Account Balance
                 </div>
                 <div className="mono" style={{ fontSize: "2rem", fontWeight: 700, color: "#fff", marginTop: 4 }}>
                   $47,250.75
@@ -207,9 +207,9 @@ export default function LandingPage({ onOpenSignup, onOpenLogin }) {
               </div>
             </div>
 
-            <div className="hero-virtual-visa">
+            <div className="hero-bank-card">
               <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.75rem", color: "#bfdbfe" }}>
-                <span>MERIDIAN VIRTUAL CARD</span>
+                <span>MERIDIAN BANK CARD</span>
                 <span>VISA</span>
               </div>
               <div className="mono" style={{ fontSize: "1.05rem", letterSpacing: "0.12em", color: "#fff", margin: "12px 0 8px" }}>
@@ -251,8 +251,8 @@ export default function LandingPage({ onOpenSignup, onOpenLogin }) {
         <div className="landing-container">
           <div className="section-head">
             <span className="badge badge-blue">Platform Capabilities</span>
-            <h2>Everything You Need in a Modern Virtual Bank</h2>
-            <p>Built on a Python FastAPI ledger with real-time tier enforcement, virtual cards, and institutional security.</p>
+            <h2>Everything You Need in a Modern Bank</h2>
+            <p>Built on a Python FastAPI ledger with real-time tier enforcement, debit cards, and institutional security.</p>
           </div>
 
           <div className="grid-3">
@@ -281,7 +281,7 @@ export default function LandingPage({ onOpenSignup, onOpenLogin }) {
             </span>
             <h2 style={{ color: "#fff" }}>4-Step Verification &amp; KYC Process</h2>
             <p style={{ color: "#bfdbfe" }}>
-              Complete our guided verification flow during sign-up to activate your virtual bank accounts and unlock your tier.
+              Complete our guided verification flow during sign-up to activate your bank accounts and unlock your tier.
             </p>
           </div>
 
@@ -357,7 +357,7 @@ export default function LandingPage({ onOpenSignup, onOpenLogin }) {
           <div className="footer-cta">
             <div>
               <h2 style={{ fontSize: "1.55rem", fontWeight: 700, color: "#fff" }}>
-                Ready to open your Meridian Virtual Account?
+                Ready to open your Meridian Bank account?
               </h2>
               <p style={{ color: "#bfdbfe", marginTop: 6, fontSize: "0.92rem" }}>
                 Complete the 4-step verification in minutes and start banking with confidence.
@@ -365,7 +365,7 @@ export default function LandingPage({ onOpenSignup, onOpenLogin }) {
             </div>
             <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
               <button type="button" className="btn hero-btn-primary" onClick={onOpenSignup}>
-                Open Virtual Account
+                Open Bank Account
               </button>
               <button type="button" className="btn hero-btn-ghost" onClick={onOpenLogin}>
                 Sign In
@@ -376,10 +376,10 @@ export default function LandingPage({ onOpenSignup, onOpenLogin }) {
           <div className="footer-bottom">
             <div style={{ display: "flex", alignItems: "center", gap: 10, color: "#cbd5e1", fontWeight: 600 }}>
               <Landmark size={18} color="#60a5fa" />
-              <span>Meridian Digital Bank</span>
+              <span>Meridian Bank</span>
             </div>
             <div style={{ fontSize: "0.8rem", color: "#94a3b8" }}>
-              © {new Date().getFullYear()} Meridian Digital Bank N.A. • Virtual Banking Platform • 256-Bit TLS
+              © {new Date().getFullYear()} Meridian Bank N.A. • Online Banking • 256-Bit TLS
             </div>
           </div>
         </div>

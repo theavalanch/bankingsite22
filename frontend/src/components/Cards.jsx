@@ -13,9 +13,9 @@ export default function Cards({ profile, onRefresh, onNavigate }) {
     return (
       <div className="card" style={{ textAlign: "center", padding: 48 }}>
         <CreditCard size={40} color="#64748b" style={{ marginBottom: 12 }} />
-        <h3 style={{ fontSize: "1.15rem", fontWeight: 700 }}>Virtual Debit Cards Unlock at Tier 2</h3>
+        <h3 style={{ fontSize: "1.15rem", fontWeight: 700 }}>Debit Cards Unlock at Tier 2</h3>
         <p style={{ color: "var(--text-secondary)", fontSize: "0.9rem", maxWidth: 460, margin: "8px auto 18px" }}>
-          Your account is currently <strong>Tier {user.tier}</strong>. Complete KYC identity verification to unlock your instant Meridian VISA Virtual Debit Card.
+          Your account is currently <strong>Tier {user.tier}</strong>. Complete KYC identity verification to unlock your Meridian VISA debit card.
         </p>
         <button className="btn btn-primary" onClick={() => onNavigate("kyc")}>
           <ShieldCheck size={16} /> Complete KYC &amp; Unlock Card

@@ -10,7 +10,7 @@ export default function AuthLayout({ children, onBackToHome }) {
             <div className="brand-icon">
               <Landmark size={20} />
             </div>
-            <span>Meridian Digital Bank</span>
+            <span>Meridian Bank</span>
           </div>
 
           <div style={{ marginTop: 48 }}>
@@ -49,7 +49,7 @@ export default function AuthLayout({ children, onBackToHome }) {
               <div>
                 <div style={{ fontWeight: 600, fontSize: "0.9rem" }}>PIN-Protected Transfers</div>
                 <div style={{ color: "#94a3b8", fontSize: "0.82rem" }}>
-                  256-bit encryption, virtual debit cards, and real-time audit logging.
+                  256-bit encryption, debit cards, and real-time audit logging.
                 </div>
               </div>
             </div>
@@ -57,7 +57,7 @@ export default function AuthLayout({ children, onBackToHome }) {
         </div>
 
         <div style={{ fontSize: "0.78rem", color: "#64748b", borderTop: "1px solid rgba(255,255,255,0.08)", paddingTop: 18 }}>
-          © {new Date().getFullYear()} Meridian Digital Bank N.A. • Member FDIC
+          © {new Date().getFullYear()} Meridian Bank N.A. • Member FDIC
         </div>
       </aside>
 

@@ -1,10 +1,16 @@
 import os
 import random
+import secrets
+import hashlib
+import smtplib
+import ssl
 import uuid
 from datetime import datetime, timedelta, timezone
+from email.message import EmailMessage
 from typing import Optional
+from urllib.parse import urlencode
 
-from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile, status
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -16,6 +22,7 @@ from models import (
     AuditLog,
     BankAccount,
     KYCRecord,
+    PasswordResetToken,
     RegistrationSession,
     Transaction,
     User,
@@ -27,6 +34,8 @@ from schemas import (
     ChangePinRequest,
     DepositRequest,
     LoginRequest,
+    PasswordResetCompleteRequest,
+    PasswordResetRequest,
     ResendOtpRequest,
     Step1RegisterRequest,
     Step2VerifyOtpRequest,
@@ -72,6 +81,46 @@ def ensure_utc(dt: Optional[datetime]) -> Optional[datetime]:
 
 def generate_otp() -> str:
     return "".join(str(random.randint(0, 9)) for _ in range(6))
+
+
+def get_smtp_config() -> dict:
+    required = ("SMTP_HOST", "SMTP_USERNAME", "SMTP_PASSWORD", "SMTP_FROM_EMAIL")
+    config = {name: os.getenv(name) for name in required}
+    if any(not value for value in config.values()):
+        raise HTTPException(
+            status_code=503,
+            detail="Password reset email is not configured. Contact support.",
+        )
+    try:
+        port = int(os.getenv("SMTP_PORT", "587"))
+    except ValueError as exc:
+        raise HTTPException(status_code=503, detail="Invalid password reset email configuration.") from exc
+    if not 1 <= port <= 65535:
+        raise HTTPException(status_code=503, detail="Invalid password reset email configuration.")
+    use_ssl_value = os.getenv("SMTP_USE_SSL", "false").lower()
+    if use_ssl_value not in {"true", "false"}:
+        raise HTTPException(status_code=503, detail="Invalid password reset email configuration.")
+    use_ssl = use_ssl_value == "true"
+    return {**config, "SMTP_PORT": port, "SMTP_USE_SSL": use_ssl}
+
+
+def send_password_reset_email(email: str, reset_url: str, config: dict) -> None:
+    message = EmailMessage()
+    message["Subject"] = "Reset your Meridian Bank password"
+    message["From"] = config["SMTP_FROM_EMAIL"]
+    message["To"] = email
+    message.set_content(
+        "We received a request to reset your Meridian Bank password.\n\n"
+        f"Use this link within 30 minutes to choose a new password:\n{reset_url}\n\n"
+        "If you did not request this, you can ignore this email."
+    )
+
+    smtp_class = smtplib.SMTP_SSL if config["SMTP_USE_SSL"] else smtplib.SMTP
+    with smtp_class(config["SMTP_HOST"], config["SMTP_PORT"], timeout=15) as smtp:
+        if not config["SMTP_USE_SSL"]:
+            smtp.starttls(context=ssl.create_default_context())
+        smtp.login(config["SMTP_USERNAME"], config["SMTP_PASSWORD"])
+        smtp.send_message(message)
 
 
 def generate_tx_ref() -> str:
@@ -464,6 +513,92 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)):
 
     token = create_access_token({"sub": str(user.id)})
     return {"access_token": token, "token_type": "bearer"}
+
+
+@app.post("/api/auth/password-reset/request")
+def request_password_reset(
+    payload: PasswordResetRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    smtp_config = get_smtp_config()
+    user = db.query(User).filter(User.email == payload.email.lower().strip()).first()
+    if user:
+        token = secrets.token_urlsafe(32)
+        db.query(PasswordResetToken).filter(
+            PasswordResetToken.user_id == user.id,
+            PasswordResetToken.used_at.is_(None),
+        ).delete(synchronize_session=False)
+        reset_record = PasswordResetToken(
+            user_id=user.id,
+            token_hash=hashlib.sha256(token.encode("utf-8")).hexdigest(),
+            expires_at=datetime.now(timezone.utc) + timedelta(minutes=30),
+        )
+        db.add(reset_record)
+        db.commit()
+
+        base_url = os.getenv("FRONTEND_URL", str(request.base_url).rstrip("/")).rstrip("/")
+        reset_url = f"{base_url}/#{urlencode({'reset_token': token})}"
+        try:
+            send_password_reset_email(user.email, reset_url, smtp_config)
+        except (OSError, smtplib.SMTPException) as exc:
+            db.delete(reset_record)
+            db.commit()
+            raise HTTPException(
+                status_code=502,
+                detail="Could not send the password reset email. Please try again later.",
+            ) from exc
+
+    return {
+        "message": "If an account exists for that email, password reset instructions have been sent."
+    }
+
+
+@app.post("/api/auth/password-reset/complete")
+def complete_password_reset(
+    payload: PasswordResetCompleteRequest,
+    db: Session = Depends(get_db),
+):
+    token_hash = hashlib.sha256(payload.token.encode("utf-8")).hexdigest()
+    reset_record = (
+        db.query(PasswordResetToken)
+        .filter(PasswordResetToken.token_hash == token_hash)
+        .first()
+    )
+    expires_at = ensure_utc(reset_record.expires_at) if reset_record else None
+    if (
+        not reset_record
+        or reset_record.used_at is not None
+        or not expires_at
+        or datetime.now(timezone.utc) > expires_at
+    ):
+        raise HTTPException(status_code=400, detail="This password reset link is invalid or expired.")
+
+    user = db.query(User).filter(User.id == reset_record.user_id).first()
+    if not user:
+        raise HTTPException(status_code=400, detail="This password reset link is invalid or expired.")
+
+    now = datetime.now(timezone.utc)
+    claimed = (
+        db.query(PasswordResetToken)
+        .filter(
+            PasswordResetToken.id == reset_record.id,
+            PasswordResetToken.used_at.is_(None),
+            PasswordResetToken.expires_at > now,
+        )
+        .update({PasswordResetToken.used_at: now}, synchronize_session=False)
+    )
+    if claimed != 1:
+        raise HTTPException(status_code=400, detail="This password reset link is invalid or expired.")
+
+    user.password_hash = hash_secret(payload.new_password)
+    db.add(AuditLog(user_id=user.id, event="PASSWORD_RESET", detail="Account password reset by email."))
+    db.query(PasswordResetToken).filter(
+        PasswordResetToken.user_id == user.id,
+        PasswordResetToken.id != reset_record.id,
+    ).delete(synchronize_session=False)
+    db.commit()
+    return {"message": "Password reset successfully. You can now sign in."}
 
 
 @app.get("/api/me")
