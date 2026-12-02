@@ -324,7 +324,7 @@ export default function SignupWizard({ onSuccess, onSwitchToLogin }) {
 
           {verificationCodes && (
             <div className="alert alert-info" style={{ flexDirection: "column", gap: 6 }}>
-              <div style={{ fontWeight: 600 }}>Instant Verification Codes (Virtual Gateway):</div>
+              <div style={{ fontWeight: 600 }}>Instant Verification Codes (Verification Gateway):</div>
               <div className="mono" style={{ fontSize: "0.85rem" }}>
                 Email OTP: <strong>{verificationCodes.email_otp}</strong> &nbsp;|&nbsp; SMS OTP: <strong>{verificationCodes.phone_otp}</strong>
               </div>
@@ -563,7 +563,7 @@ export default function SignupWizard({ onSuccess, onSwitchToLogin }) {
               <strong>Projected Account Tier: Tier {projectedTier} — {projectedTier === 2 ? "Verified" : "Starter"}</strong>
               <div style={{ fontSize: "0.8rem" }}>
                 {projectedTier === 2
-                  ? "KYC passed! Includes Checking + 4.25% APY Savings, Virtual Debit Card, and $1,500 welcome credit."
+                  ? "KYC passed! Includes Checking + 4.25% APY Savings, Debit Card, and $1,500 welcome credit."
                   : "Email & Phone verified! Includes Checking Account and $500 welcome credit."}
               </div>
             </div>

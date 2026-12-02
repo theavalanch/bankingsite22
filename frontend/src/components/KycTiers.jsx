@@ -170,7 +170,7 @@ export default function KycTiers({ profile, onRefresh }) {
             Complete KYC to Upgrade to Tier 2 (Verified)
           </h3>
           <p style={{ fontSize: "0.85rem", color: "var(--text-secondary)", marginBottom: 18 }}>
-            Submit your Government ID and Proof of Address to unlock $15,000 daily transfers, 4.25% APY Savings, and a Virtual Debit Card.
+            Submit your Government ID and Proof of Address to unlock $15,000 daily transfers, 4.25% APY Savings, and a Debit Card.
           </p>
           <form onSubmit={handleSubmitKyc}>
             <div className="form-grid">

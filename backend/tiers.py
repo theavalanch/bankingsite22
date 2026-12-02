@@ -29,7 +29,7 @@ TIERS = {
         "features": [
             "Checking + High-Yield Savings (4.25% APY)",
             "Up to $15,000 daily transfer limit",
-            "Virtual & Physical Debit Cards",
+            "Digital & Physical Debit Cards",
             "Domestic ACH & Wire Transfers",
         ],
     },
