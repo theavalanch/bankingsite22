@@ -6,3 +6,4 @@ email-validator
 python-jose
 bcrypt
 python-multipart
+python-dotenv

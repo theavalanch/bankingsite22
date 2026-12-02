@@ -10,7 +10,10 @@ from email.message import EmailMessage
 from typing import Optional
 from urllib.parse import urlencode
 
+from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile, status
+
+load_dotenv()
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -101,26 +104,78 @@ def get_smtp_config() -> dict:
     if use_ssl_value not in {"true", "false"}:
         raise HTTPException(status_code=503, detail="Invalid password reset email configuration.")
     use_ssl = use_ssl_value == "true"
-    return {**config, "SMTP_PORT": port, "SMTP_USE_SSL": use_ssl}
+    use_starttls_value = os.getenv("SMTP_USE_STARTTLS", "true").lower()
+    if use_starttls_value not in {"true", "false"}:
+        raise HTTPException(status_code=503, detail="Invalid password reset email configuration.")
+    use_starttls = use_starttls_value == "true"
+    return {**config, "SMTP_PORT": port, "SMTP_USE_SSL": use_ssl, "SMTP_USE_STARTTLS": use_starttls}
 
 
-def send_password_reset_email(email: str, reset_url: str, config: dict) -> None:
+def send_smtp_message(email: str, subject: str, text_body: str, html_body: str, config: dict) -> None:
     message = EmailMessage()
-    message["Subject"] = "Reset your Meridian Bank password"
+    message["Subject"] = subject
     message["From"] = config["SMTP_FROM_EMAIL"]
     message["To"] = email
-    message.set_content(
-        "We received a request to reset your Meridian Bank password.\n\n"
-        f"Use this link within 30 minutes to choose a new password:\n{reset_url}\n\n"
-        "If you did not request this, you can ignore this email."
-    )
+    message.set_content(text_body)
+    message.add_alternative(html_body, subtype="html")
 
     smtp_class = smtplib.SMTP_SSL if config["SMTP_USE_SSL"] else smtplib.SMTP
     with smtp_class(config["SMTP_HOST"], config["SMTP_PORT"], timeout=15) as smtp:
-        if not config["SMTP_USE_SSL"]:
+        if not config["SMTP_USE_SSL"] and config.get("SMTP_USE_STARTTLS", True):
             smtp.starttls(context=ssl.create_default_context())
         smtp.login(config["SMTP_USERNAME"], config["SMTP_PASSWORD"])
         smtp.send_message(message)
+
+
+def send_password_reset_email(email: str, reset_url: str, config: dict) -> None:
+    text_body = (
+        "We received a request to reset your Meridian Digital Bank password.\n\n"
+        f"Use this link within 30 minutes to choose a new password:\n{reset_url}\n\n"
+        "If you did not request this, you can safely ignore this email."
+    )
+    html_body = f"""
+    <div style="font-family:Inter,Arial,sans-serif;max-width:540px;margin:0 auto;padding:24px;border:1px solid #e2e8f0;border-radius:12px;">
+      <h2 style="color:#0f2f6b;margin-top:0;">Meridian Digital Bank</h2>
+      <p style="color:#334155;">We received a request to reset your account password.</p>
+      <p style="margin:24px 0;">
+        <a href="{reset_url}" style="display:inline-block;background:#1d4ed8;color:#ffffff;text-decoration:none;font-weight:600;padding:12px 22px;border-radius:8px;">
+          Reset Your Password
+        </a>
+      </p>
+      <p style="color:#64748b;font-size:13px;">Or copy and paste this link into your browser (valid for 30 minutes):</p>
+      <p style="word-break:break-all;font-size:12px;color:#1d4ed8;">{reset_url}</p>
+      <p style="color:#64748b;font-size:12px;margin-top:20px;">If you did not request this, you can safely ignore this email.</p>
+    </div>
+    """
+    send_smtp_message(email, "Reset your Meridian Bank password", text_body, html_body, config)
+
+
+def try_send_signup_otp_email(email: str, full_name: str, otp_code: str) -> bool:
+    try:
+        config = get_smtp_config()
+    except HTTPException:
+        return False
+    text_body = (
+        f"Hello {full_name},\n\n"
+        f"Your Meridian Digital Bank email verification code is: {otp_code}\n"
+        "This code expires in 15 minutes."
+    )
+    html_body = f"""
+    <div style="font-family:Inter,Arial,sans-serif;max-width:520px;margin:0 auto;padding:24px;border:1px solid #e2e8f0;border-radius:12px;">
+      <h2 style="color:#0f2f6b;margin-top:0;">Meridian Digital Bank</h2>
+      <p style="color:#334155;">Hello {full_name},</p>
+      <p style="color:#334155;">Your 6-digit email verification code is:</p>
+      <div style="font-family:monospace;font-size:28px;font-weight:700;letter-spacing:6px;background:#eff6ff;color:#1d4ed8;padding:14px;text-align:center;border-radius:8px;margin:18px 0;">
+        {otp_code}
+      </div>
+      <p style="color:#64748b;font-size:13px;">This code expires in 15 minutes.</p>
+    </div>
+    """
+    try:
+        send_smtp_message(email, "Meridian Bank — Email Verification Code", text_body, html_body, config)
+        return True
+    except (OSError, smtplib.SMTPException):
+        return False
 
 
 def generate_tx_ref() -> str:
@@ -193,7 +248,10 @@ def validate_age_18_plus(dob_str: str) -> None:
 
 @app.get("/api/health")
 def health():
-    return {"status": "ok", "service": "Meridian Digital Bank"}
+    smtp_ready = all(
+        bool(os.getenv(k)) for k in ("SMTP_HOST", "SMTP_USERNAME", "SMTP_PASSWORD", "SMTP_FROM_EMAIL")
+    )
+    return {"status": "ok", "service": "Meridian Digital Bank", "smtp_configured": smtp_ready}
 
 
 @app.get("/api/tiers")
@@ -234,9 +292,12 @@ def register_step1(payload: Step1RegisterRequest, db: Session = Depends(get_db))
     db.add(reg)
     db.commit()
 
+    email_sent = try_send_signup_otp_email(email, reg.full_name, email_otp)
+
     return {
         "session_id": session_id,
         "next_step": 2,
+        "email_sent_via_smtp": email_sent,
         "message": "Verification codes dispatched to your email and mobile number.",
         "verification_codes": {"email_otp": email_otp, "phone_otp": phone_otp},
     }
@@ -253,8 +314,11 @@ def resend_otp(payload: ResendOtpRequest, db: Session = Depends(get_db)):
     reg.otp_expires_at = datetime.now(timezone.utc) + timedelta(minutes=15)
     db.commit()
 
+    email_sent = try_send_signup_otp_email(reg.email, reg.full_name, reg.email_otp)
+
     return {
         "message": "New verification codes sent.",
+        "email_sent_via_smtp": email_sent,
         "verification_codes": {"email_otp": reg.email_otp, "phone_otp": reg.phone_otp},
     }
 

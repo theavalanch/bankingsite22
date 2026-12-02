@@ -26,3 +26,7 @@ services:
         value: "587"
       - key: SMTP_USE_SSL
         value: "false"
+      - key: SMTP_USE_STARTTLS
+        value: "true"
+      - key: FRONTEND_URL
+        sync: false
