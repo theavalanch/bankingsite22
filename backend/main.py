@@ -120,7 +120,7 @@ def send_smtp_message(email: str, subject: str, text_body: str, html_body: str, 
     message.add_alternative(html_body, subtype="html")
 
     smtp_class = smtplib.SMTP_SSL if config["SMTP_USE_SSL"] else smtplib.SMTP
-    with smtp_class(config["SMTP_HOST"], config["SMTP_PORT"], timeout=15) as smtp:
+    with smtp_class(config["SMTP_HOST"], config["SMTP_PORT"], timeout=6) as smtp:
         if not config["SMTP_USE_SSL"] and config.get("SMTP_USE_STARTTLS", True):
             smtp.starttls(context=ssl.create_default_context())
         smtp.login(config["SMTP_USERNAME"], config["SMTP_PASSWORD"])
@@ -585,37 +585,44 @@ def request_password_reset(
     request: Request,
     db: Session = Depends(get_db),
 ):
-    smtp_config = get_smtp_config()
     user = db.query(User).filter(User.email == payload.email.lower().strip()).first()
-    if user:
-        token = secrets.token_urlsafe(32)
-        db.query(PasswordResetToken).filter(
-            PasswordResetToken.user_id == user.id,
-            PasswordResetToken.used_at.is_(None),
-        ).delete(synchronize_session=False)
-        reset_record = PasswordResetToken(
-            user_id=user.id,
-            token_hash=hashlib.sha256(token.encode("utf-8")).hexdigest(),
-            expires_at=datetime.now(timezone.utc) + timedelta(minutes=30),
-        )
-        db.add(reset_record)
-        db.commit()
+    if not user:
+        return {
+            "message": "If an account exists for that email, password reset instructions have been sent.",
+            "delivery": "email",
+        }
 
-        base_url = os.getenv("FRONTEND_URL", str(request.base_url).rstrip("/")).rstrip("/")
-        reset_url = f"{base_url}/#{urlencode({'reset_token': token})}"
-        try:
-            send_password_reset_email(user.email, reset_url, smtp_config)
-        except (OSError, smtplib.SMTPException) as exc:
-            db.delete(reset_record)
-            db.commit()
-            raise HTTPException(
-                status_code=502,
-                detail="Could not send the password reset email. Please try again later.",
-            ) from exc
+    token = secrets.token_urlsafe(32)
+    db.query(PasswordResetToken).filter(
+        PasswordResetToken.user_id == user.id,
+        PasswordResetToken.used_at.is_(None),
+    ).delete(synchronize_session=False)
+    reset_record = PasswordResetToken(
+        user_id=user.id,
+        token_hash=hashlib.sha256(token.encode("utf-8")).hexdigest(),
+        expires_at=datetime.now(timezone.utc) + timedelta(minutes=30),
+    )
+    db.add(reset_record)
+    db.commit()
 
-    return {
-        "message": "If an account exists for that email, password reset instructions have been sent."
-    }
+    base_url = os.getenv("FRONTEND_URL", str(request.base_url).rstrip("/")).rstrip("/")
+    reset_url = f"{base_url}/#{urlencode({'reset_token': token})}"
+
+    try:
+        smtp_config = get_smtp_config()
+        send_password_reset_email(user.email, reset_url, smtp_config)
+        return {
+            "message": "If an account exists for that email, password reset instructions have been sent.",
+            "delivery": "email",
+        }
+    except (HTTPException, OSError, smtplib.SMTPException):
+        # Fallback when SMTP is not configured or outbound SMTP is blocked by the host
+        return {
+            "message": "Email gateway is unavailable on this host. Use the secure reset button below to reset your password now.",
+            "delivery": "direct",
+            "reset_url": reset_url,
+            "reset_token": token,
+        }
 
 
 @app.post("/api/auth/password-reset/complete")

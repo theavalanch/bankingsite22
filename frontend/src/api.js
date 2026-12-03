@@ -23,10 +23,24 @@ export async function apiRequest(path, options = {}) {
     headers["Authorization"] = `Bearer ${token}`;
   }
 
-  const res = await fetch(`${API_BASE}${path}`, {
-    ...options,
-    headers,
-  });
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 25000);
+
+  let res;
+  try {
+    res = await fetch(`${API_BASE}${path}`, {
+      ...options,
+      headers,
+      signal: controller.signal,
+    });
+  } catch (err) {
+    clearTimeout(timer);
+    if (err.name === "AbortError") {
+      throw new Error("Server request timed out. Please try again.");
+    }
+    throw new Error("Unable to reach the banking server. Please check your connection and try again.");
+  }
+  clearTimeout(timer);
 
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {

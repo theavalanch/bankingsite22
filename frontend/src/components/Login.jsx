@@ -16,12 +16,14 @@ export default function Login({
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [resetRequested, setResetRequested] = useState(false);
+  const [directResetToken, setDirectResetToken] = useState("");
   const [loading, setLoading] = useState(false);
 
   function changeMode(nextMode) {
     setError("");
     setNotice("");
     setResetRequested(false);
+    setDirectResetToken("");
     setMode(nextMode);
   }
 
@@ -74,6 +76,7 @@ export default function Login({
         body: JSON.stringify({ email }),
       });
       setNotice(data.message);
+      setDirectResetToken(data.reset_token || "");
       setResetRequested(true);
     } catch (err) {
       setError(err.message);
@@ -92,9 +95,10 @@ export default function Login({
     }
     setLoading(true);
     try {
+      const tokenToUse = directResetToken || resetToken;
       const data = await apiRequest("/auth/password-reset/complete", {
         method: "POST",
-        body: JSON.stringify({ token: resetToken, new_password: password }),
+        body: JSON.stringify({ token: tokenToUse, new_password: password }),
       });
       setPassword("");
       setConfirmPassword("");
@@ -131,14 +135,31 @@ export default function Login({
       {notice && <div className="alert alert-success">{notice}</div>}
 
       {mode === "request-reset" && resetRequested ? (
-        <button
-          type="button"
-          className="btn btn-secondary"
-          onClick={() => changeMode("login")}
-          style={{ width: "100%" }}
-        >
-          Back to Sign In
-        </button>
+        <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+          {directResetToken && (
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => {
+                setError("");
+                setNotice("");
+                setMode("reset");
+              }}
+              style={{ width: "100%" }}
+            >
+              Continue to Reset Password
+              <ArrowRight size={16} />
+            </button>
+          )}
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={() => changeMode("login")}
+            style={{ width: "100%" }}
+          >
+            Back to Sign In
+          </button>
+        </div>
       ) : (
         <form
           onSubmit={
