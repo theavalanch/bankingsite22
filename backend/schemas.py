@@ -48,6 +48,8 @@ class DepositRequest(BaseModel):
     account_id: int
     amount: float = Field(..., gt=0, le=100000)
     source: str = Field(default="External Bank ACH")
+    purpose: str = Field(..., min_length=2, max_length=120)
+    purpose_note: Optional[str] = Field(default=None, max_length=200)
 
 
 class TransferRequest(BaseModel):
@@ -79,4 +81,19 @@ class ChangePinRequest(BaseModel):
 
 class ChangePasswordRequest(BaseModel):
     current_password: str
+    new_password: str = Field(..., min_length=8, max_length=128)
+
+
+class ForgotPasswordRequest(BaseModel):
+    email: EmailStr
+
+
+class VerifyResetCodeRequest(BaseModel):
+    email: EmailStr
+    code: str = Field(..., min_length=6, max_length=6)
+
+
+class ResetPasswordRequest(BaseModel):
+    email: EmailStr
+    code: str = Field(..., min_length=6, max_length=6)
     new_password: str = Field(..., min_length=8, max_length=128)

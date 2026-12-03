@@ -4,11 +4,13 @@ import {
   ArrowUpRight,
   Copy,
   Check,
+  Download,
   Search,
   ShieldCheck,
   Award,
   PlusCircle,
 } from "lucide-react";
+import { downloadPdfStatement } from "../api";
 
 function fmtMoney(val) {
   return new Intl.NumberFormat("en-US", {
@@ -20,6 +22,9 @@ function fmtMoney(val) {
 export default function Dashboard({ profile, transactions, onNavigate }) {
   const [copiedId, setCopiedId] = useState(null);
   const [search, setSearch] = useState("");
+  const [exportPeriod, setExportPeriod] = useState("monthly");
+  const [exporting, setExporting] = useState(false);
+  const [exportErr, setExportErr] = useState("");
 
   const { user, tier_info, limits_usage, accounts } = profile;
   const totalBalance = accounts.reduce((acc, a) => acc + a.balance, 0);
@@ -181,21 +186,54 @@ export default function Dashboard({ profile, transactions, onNavigate }) {
               Real-time posted &amp; settled transactions across your accounts
             </p>
           </div>
-          <div style={{ position: "relative", minWidth: 240 }}>
-            <Search
-              size={15}
-              color="#64748b"
-              style={{ position: "absolute", left: 11, top: "50%", transform: "translateY(-50%)" }}
-            />
-            <input
+          <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+            <div style={{ position: "relative", minWidth: 210 }}>
+              <Search
+                size={15}
+                color="#64748b"
+                style={{ position: "absolute", left: 11, top: "50%", transform: "translateY(-50%)" }}
+              />
+              <input
+                className="input"
+                placeholder="Search merchant, ref, category..."
+                style={{ paddingLeft: 34, fontSize: "0.85rem" }}
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+              />
+            </div>
+            <select
               className="input"
-              placeholder="Search merchant, ref, category..."
-              style={{ paddingLeft: 34, fontSize: "0.85rem" }}
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-            />
+              aria-label="Statement Period"
+              value={exportPeriod}
+              onChange={(e) => setExportPeriod(e.target.value)}
+              style={{ width: "auto", fontSize: "0.84rem", padding: "8px 10px" }}
+            >
+              <option value="weekly">Weekly (7 Days)</option>
+              <option value="monthly">Monthly (30 Days)</option>
+            </select>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              disabled={exporting}
+              style={{ fontSize: "0.84rem", padding: "8px 12px" }}
+              onClick={async () => {
+                setExportErr("");
+                setExporting(true);
+                try {
+                  await downloadPdfStatement(exportPeriod);
+                } catch (err) {
+                  setExportErr(err.message);
+                } finally {
+                  setExporting(false);
+                }
+              }}
+            >
+              <Download size={15} />
+              {exporting ? "Exporting..." : "Export PDF"}
+            </button>
           </div>
         </div>
+        {exportErr && <div className="alert alert-error">{exportErr}</div>}
 
         <div className="table-wrap">
           <table>

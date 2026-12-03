@@ -13,6 +13,8 @@ export default function Transfers({ profile, onRefresh }) {
   const [description, setDescription] = useState("");
   const [pin, setPin] = useState("");
   const [depositSource, setDepositSource] = useState("External Bank ACH (Chase ••4910)");
+  const [depositPurpose, setDepositPurpose] = useState("Business Operations");
+  const [depositNote, setDepositNote] = useState("");
 
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
@@ -30,10 +32,13 @@ export default function Transfers({ profile, onRefresh }) {
           account_id: Number(fromAccId),
           amount: parseFloat(amount),
           source: depositSource,
+          purpose: depositPurpose,
+          purpose_note: depositNote || null,
         }),
       });
       setSuccess(`${res.message} Ref: ${res.reference}`);
       setAmount("");
+      setDepositNote("");
       await onRefresh();
     } catch (err) {
       setError(err.message);
@@ -133,6 +138,32 @@ export default function Transfers({ profile, onRefresh }) {
                 <option>Debit Card Instant Top-Up</option>
                 <option>Direct Payroll Deposit</option>
               </select>
+            </div>
+            <div className="field">
+              <label>Deposit Purpose (Required)</label>
+              <select className="input" required value={depositPurpose} onChange={(e) => setDepositPurpose(e.target.value)}>
+                <option value="Business Operations">Business Operations</option>
+                <option value="Personal Savings">Personal Savings</option>
+                <option value="Salary & Payroll">Salary &amp; Payroll</option>
+                <option value="Investment & Trading">Investment &amp; Trading</option>
+                <option value="Betting & Gaming">Betting &amp; Gaming</option>
+                <option value="Real Estate & Rent">Real Estate &amp; Rent</option>
+                <option value="E-Commerce & Freelance">E-Commerce &amp; Freelance</option>
+                <option value="Family & Gift">Family &amp; Gift</option>
+                <option value="Travel & Leisure">Travel &amp; Leisure</option>
+                <option value="Bills & Utilities">Bills &amp; Utilities</option>
+                <option value="Other">Other</option>
+              </select>
+            </div>
+            <div className="field">
+              <label>Purpose Note (Optional)</label>
+              <input
+                className="input"
+                maxLength={200}
+                placeholder="e.g. Q4 vendor settlement, sportsbook payout, savings top-up"
+                value={depositNote}
+                onChange={(e) => setDepositNote(e.target.value)}
+              />
             </div>
             <div className="field">
               <label>Amount (USD)</label>

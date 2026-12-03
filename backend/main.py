@@ -15,8 +15,9 @@ from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Upload
 
 load_dotenv()
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
+from fpdf import FPDF
 from sqlalchemy.orm import Session
 
 from auth import create_access_token, get_current_user, hash_secret, verify_secret
@@ -803,6 +804,104 @@ def list_transactions(
     }
 
 
+@app.get("/api/transactions/export-pdf")
+def export_transactions_pdf(
+    period: str = "monthly",
+    account_id: Optional[int] = None,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    period_clean = period.lower().strip()
+    if period_clean not in {"weekly", "monthly"}:
+        raise HTTPException(status_code=400, detail="Period must be 'weekly' or 'monthly'.")
+
+    days = 7 if period_clean == "weekly" else 30
+    now = datetime.now(timezone.utc)
+    cutoff = now - timedelta(days=days)
+
+    q = db.query(Transaction).filter(Transaction.user_id == current_user.id)
+    if account_id:
+        q = q.filter(Transaction.account_id == account_id)
+    all_txs = q.order_by(Transaction.created_at.desc()).all()
+
+    filtered = []
+    for t in all_txs:
+        tx_dt = ensure_utc(t.created_at)
+        if tx_dt and tx_dt >= cutoff:
+            filtered.append(t)
+
+    def safe_pdf_text(val: str, max_len: int = 40) -> str:
+        text = (val or "").replace("\u2014", "-").replace("\u2013", "-").replace("\u2022", "*")
+        text = text.encode("latin-1", errors="replace").decode("latin-1")
+        return text[:max_len]
+
+    total_credits = sum(t.amount for t in filtered if t.direction == "credit")
+    total_debits = sum(t.amount for t in filtered if t.direction == "debit")
+    tier_info = get_tier_info(current_user.tier)
+
+    pdf = FPDF()
+    pdf.set_auto_page_break(auto=True, margin=15)
+    pdf.add_page()
+
+    # Header banner
+    pdf.set_fill_color(11, 20, 38)
+    pdf.rect(0, 0, 210, 34, "F")
+    pdf.set_text_color(255, 255, 255)
+    pdf.set_font("Helvetica", "B", 16)
+    pdf.set_xy(12, 9)
+    pdf.cell(0, 8, "MERIDIAN DIGITAL BANK", ln=True)
+    pdf.set_font("Helvetica", "", 10)
+    pdf.set_x(12)
+    period_label = "Weekly Statement (Last 7 Days)" if period_clean == "weekly" else "Monthly Statement (Last 30 Days)"
+    pdf.cell(0, 6, f"Transaction History - {period_label}", ln=True)
+
+    # Account Summary
+    pdf.set_text_color(15, 23, 42)
+    pdf.set_y(42)
+    pdf.set_font("Helvetica", "B", 11)
+    pdf.cell(0, 7, "Account Holder Summary", ln=True)
+    pdf.set_font("Helvetica", "", 9.5)
+    pdf.cell(95, 6, f"Account Holder: {safe_pdf_text(current_user.full_name, 36)}")
+    pdf.cell(95, 6, f"Generated: {now.strftime('%Y-%m-%d %H:%M UTC')}", ln=True)
+    pdf.cell(95, 6, f"Email: {safe_pdf_text(current_user.email, 40)}")
+    pdf.cell(95, 6, f"Tier & KYC: {safe_pdf_text(tier_info['name'], 30)} ({current_user.kyc_status.upper()})", ln=True)
+    pdf.cell(95, 6, f"Total Credits: +${total_credits:,.2f}")
+    pdf.cell(95, 6, f"Total Debits: -${total_debits:,.2f}", ln=True)
+    pdf.ln(5)
+
+    # Table Header
+    pdf.set_fill_color(239, 246, 255)
+    pdf.set_font("Helvetica", "B", 9)
+    pdf.cell(26, 8, "Date", border=1, fill=True)
+    pdf.cell(26, 8, "Reference", border=1, fill=True)
+    pdf.cell(56, 8, "Counterparty / Details", border=1, fill=True)
+    pdf.cell(44, 8, "Purpose / Category", border=1, fill=True)
+    pdf.cell(34, 8, "Amount (USD)", border=1, align="R", fill=True, ln=True)
+
+    pdf.set_font("Helvetica", "", 8.5)
+    if not filtered:
+        pdf.cell(186, 10, f"No transactions recorded in the last {days} days.", border=1, align="C", ln=True)
+    else:
+        for t in filtered:
+            tx_dt = ensure_utc(t.created_at)
+            date_str = tx_dt.strftime("%Y-%m-%d") if tx_dt else "-"
+            sign = "+" if t.direction == "credit" else "-"
+            amt_str = f"{sign}${t.amount:,.2f}"
+            pdf.cell(26, 7, date_str, border=1)
+            pdf.cell(26, 7, safe_pdf_text(t.reference, 14), border=1)
+            pdf.cell(56, 7, safe_pdf_text(t.counterparty, 28), border=1)
+            pdf.cell(44, 7, safe_pdf_text(t.category, 22), border=1)
+            pdf.cell(34, 7, amt_str, border=1, align="R", ln=True)
+
+    pdf_bytes = bytes(pdf.output())
+    filename = f"Meridian_{period_clean.title()}_Statement_{now.strftime('%Y%m%d')}.pdf"
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
 @app.post("/api/transactions/deposit")
 def deposit_funds(
     payload: DepositRequest,
@@ -826,6 +925,12 @@ def deposit_funds(
             detail=f"{tier_info['name']} max total balance is ${max_bal:,.2f}. Upgrade your tier to deposit more.",
         )
 
+    purpose_clean = payload.purpose.strip()
+    note_clean = (payload.purpose_note or "").strip()
+    desc = f"Deposit ({purpose_clean}) via {payload.source}"
+    if note_clean:
+        desc = f"{desc} - {note_clean}"
+
     account.balance = round(account.balance + payload.amount, 2)
     tx = Transaction(
         reference=generate_tx_ref(),
@@ -835,15 +940,15 @@ def deposit_funds(
         amount=round(payload.amount, 2),
         direction="credit",
         counterparty=payload.source,
-        description=f"Deposit via {payload.source}",
-        category="Deposit",
+        description=desc[:200],
+        category=purpose_clean,
         status="completed",
     )
     db.add(tx)
     db.commit()
 
     return {
-        "message": f"Deposited ${payload.amount:,.2f} into {account.account_type.title()} account.",
+        "message": f"Deposited ${payload.amount:,.2f} for {purpose_clean} into {account.account_type.title()} account.",
         "new_balance": account.balance,
         "reference": tx.reference,
     }
