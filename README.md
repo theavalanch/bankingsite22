@@ -5,7 +5,7 @@ A full-stack online banking web application built with **Python (FastAPI + SQLAl
 ## Key Features
 - **4-Step Verification Sign-Up Flow**:
   1. **Account & Identity Basics**: Full name, email, phone, DOB (18+ validation), country, password.
-  2. **Dual OTP Verification**: 6-digit Email & SMS OTP verification (with sandbox demo code display).
+  2. **Dual OTP Verification**: 6-digit Email & SMS OTP verification (with instant verification gateway code display).
   3. **KYC Identity & Document Verification**: Government ID, Tax ID (last 4), residential address, document uploads (ID + Proof of Address), and biometric/liveness consent — or optional deferral to Tier 1.
   4. **Security & Tier Assignment**: 4-digit Transaction PIN, security question, 2FA toggle, and automatic **Tier 1 (Starter)** or **Tier 2 (Verified)** provisioning.
 - **Account Tiers & KYC Enforcement**:
@@ -30,7 +30,7 @@ cd frontend
 npm run dev
 ```
 
-Open `http://localhost:5173` in your browser. You can register a new account through the 4-step verification wizard or use the built-in Demo Client (`alex.mercer@meridianbank.io` / `Meridian2026!`, PIN `4821`).
+Open `http://localhost:5173` in your browser. You can register a new account through the 4-step verification wizard or use the pre-seeded Client Account (`alex.mercer@meridianbank.io` / `Meridian2026!`, PIN `4821`).
 
 ## Password Reset Email
 

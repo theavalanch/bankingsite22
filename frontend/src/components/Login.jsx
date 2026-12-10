@@ -37,6 +37,13 @@ export default function Login({
         body: JSON.stringify({ email, password }),
       });
       setToken(data.access_token);
+      if (mode === "support-login") {
+        const me = await apiRequest("/me");
+        if (me?.user?.role !== "support") {
+          setToken(null);
+          throw new Error("Access denied: Customer Care staff credentials required.");
+        }
+      }
       onSuccess();
     } catch (err) {
       setError(err.message);
@@ -45,7 +52,7 @@ export default function Login({
     }
   }
 
-  async function loginDemoClient() {
+  async function loginClientAccount() {
     setError("");
     setLoading(true);
     try {
@@ -54,26 +61,6 @@ export default function Login({
         body: JSON.stringify({
           email: "alex.mercer@meridianbank.io",
           password: "Meridian2026!",
-        }),
-      });
-      setToken(data.access_token);
-      onSuccess();
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  async function loginCustomerCare() {
-    setError("");
-    setLoading(true);
-    try {
-      const data = await apiRequest("/auth/login", {
-        method: "POST",
-        body: JSON.stringify({
-          email: "ccare@username",
-          password: "402006",
         }),
       });
       setToken(data.access_token);
@@ -140,6 +127,8 @@ export default function Login({
             ? "Reset your password"
             : mode === "reset"
             ? "Choose a new password"
+            : mode === "support-login"
+            ? "Customer Care Staff Sign In"
             : "Sign in to Meridian"}
         </h2>
         <p style={{ color: "var(--text-secondary)", fontSize: "0.9rem", marginTop: 4 }}>
@@ -147,6 +136,8 @@ export default function Login({
             ? "Enter the email address linked to your account."
             : mode === "reset"
             ? "Choose a new password for your account."
+            : mode === "support-login"
+            ? "Enter your authorized Customer Care username and passcode to open the Support & Logs console."
             : "Access your accounts, transfers, and KYC tier dashboard."}
         </p>
       </div>
@@ -193,7 +184,11 @@ export default function Login({
           {mode !== "reset" && (
             <div className="field">
               <label htmlFor="login-email">
-                {mode === "login" ? "Email Address or Username" : "Email Address"}
+                {mode === "support-login"
+                  ? "Customer Care Username"
+                  : mode === "login"
+                  ? "Email Address or Username"
+                  : "Email Address"}
               </label>
               <div style={{ position: "relative" }}>
                 <Mail
@@ -206,7 +201,7 @@ export default function Login({
                   className="input"
                   type={mode === "request-reset" ? "email" : "text"}
                   required
-                  placeholder={mode === "login" ? "name@company.com or ccare@username" : "name@company.com"}
+                  placeholder={mode === "support-login" ? "Enter staff username" : "name@company.com"}
                   style={{ paddingLeft: 36 }}
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
@@ -217,7 +212,9 @@ export default function Login({
 
           {mode !== "request-reset" && (
             <div className="field">
-              <label htmlFor="login-password">{mode === "reset" ? "New Password" : "Password"}</label>
+              <label htmlFor="login-password">
+                {mode === "reset" ? "New Password" : mode === "support-login" ? "Staff Passcode" : "Password"}
+              </label>
               <div style={{ position: "relative" }}>
                 <Lock
                   size={16}
@@ -268,6 +265,8 @@ export default function Login({
               ? "Send Reset Link"
               : mode === "reset"
               ? "Update Password"
+              : mode === "support-login"
+              ? "Sign In to Customer Care"
               : "Sign In"}
             <ArrowRight size={16} />
           </button>
@@ -292,12 +291,12 @@ export default function Login({
             }}
           >
             <div style={{ fontSize: "0.8rem", fontWeight: 600, color: "var(--text-secondary)", marginBottom: 8 }}>
-              Demo Client Access (Tier 2 Verified • PIN: <span className="mono">4821</span>)
+              Quick Client Access (Tier 2 Verified • PIN: <span className="mono">4821</span>)
             </div>
             <button
               type="button"
               className="btn btn-secondary"
-              onClick={loginDemoClient}
+              onClick={loginClientAccount}
               disabled={loading}
               style={{ width: "100%", fontSize: "0.85rem", marginBottom: 8 }}
             >
@@ -307,11 +306,15 @@ export default function Login({
             <button
               type="button"
               className="btn btn-dark"
-              onClick={loginCustomerCare}
+              onClick={() => {
+                setEmail("");
+                setPassword("");
+                changeMode("support-login");
+              }}
               disabled={loading}
               style={{ width: "100%", fontSize: "0.85rem" }}
             >
-              Sign in as Customer Care Agent (Support &amp; Logs)
+              Sign in as Customer Care (Staff Portal)
             </button>
           </div>
 
