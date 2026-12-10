@@ -2,10 +2,12 @@ import React, { useCallback, useEffect, useState } from "react";
 import {
   ArrowRightLeft,
   CreditCard,
+  Headset,
   Landmark,
   LayoutDashboard,
   Lock,
   LogOut,
+  MessageSquare,
   ShieldCheck,
 } from "lucide-react";
 import { apiRequest, getToken, setToken } from "./api";
@@ -18,12 +20,15 @@ import Transfers from "./components/Transfers";
 import Cards from "./components/Cards";
 import KycTiers from "./components/KycTiers";
 import Security from "./components/Security";
+import Chatroom from "./components/Chatroom";
+import SupportPortal from "./components/SupportPortal";
 
 const NAV = [
   { id: "overview", label: "Overview", shortLabel: "Home", icon: LayoutDashboard },
-  { id: "transfers", label: "Transfers & Deposit", shortLabel: "Transfer", icon: ArrowRightLeft },
+  { id: "transfers", label: "Transfers & Withdraw", shortLabel: "Transfer", icon: ArrowRightLeft },
   { id: "cards", label: "Cards", shortLabel: "Cards", icon: CreditCard },
   { id: "kyc", label: "KYC & Account Tiers", shortLabel: "KYC/Tier", icon: ShieldCheck },
+  { id: "chat", label: "Customer Care Chat", shortLabel: "Chat", icon: MessageSquare },
   { id: "security", label: "Security & Audit", shortLabel: "Security", icon: Lock },
 ];
 
@@ -129,6 +134,59 @@ export default function App() {
 
   const { user, tier_info } = profile;
 
+  if (user.role === "support") {
+    return (
+      <div className="app-shell">
+        <aside className="sidebar">
+          <div>
+            <div className="brand-mark" style={{ padding: "4px 8px 24px" }}>
+              <div className="brand-icon">
+                <Landmark size={20} />
+              </div>
+              <span style={{ color: "#fff" }}>Meridian Care</span>
+            </div>
+            <button className="nav-item active" type="button">
+              <Headset size={18} />
+              <span>Support &amp; Logs</span>
+            </button>
+          </div>
+          <div style={{ borderTop: "1px solid rgba(255,255,255,0.08)", paddingTop: 16 }}>
+            <div style={{ padding: "0 10px 12px" }}>
+              <div style={{ fontSize: "0.86rem", fontWeight: 600, color: "#f8fafc" }}>{user.full_name}</div>
+              <div style={{ fontSize: "0.75rem", color: "#34d399" }}>Customer Care Staff</div>
+            </div>
+            <button className="nav-item" onClick={handleLogout}>
+              <LogOut size={18} />
+              <span>Sign Out</span>
+            </button>
+          </div>
+        </aside>
+
+        <div className="main-area">
+          <header className="topbar">
+            <h1 style={{ fontSize: "1.15rem", fontWeight: 700 }}>
+              Customer Care Console
+            </h1>
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <span className="badge badge-emerald">Staff Only</span>
+              <button
+                type="button"
+                className="btn btn-secondary mobile-only"
+                onClick={handleLogout}
+                style={{ padding: "6px 10px", fontSize: "0.78rem" }}
+              >
+                <LogOut size={14} />
+              </button>
+            </div>
+          </header>
+          <main className="content-wrap">
+            <SupportPortal />
+          </main>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="app-shell">
       <aside className="sidebar">
@@ -198,13 +256,16 @@ export default function App() {
             <Dashboard profile={profile} transactions={transactions} onNavigate={setPage} />
           )}
           {page === "transfers" && (
-            <Transfers profile={profile} onRefresh={loadData} />
+            <Transfers profile={profile} onRefresh={loadData} onNavigate={setPage} />
           )}
           {page === "cards" && (
             <Cards profile={profile} onRefresh={loadData} onNavigate={setPage} />
           )}
           {page === "kyc" && (
             <KycTiers profile={profile} onRefresh={loadData} />
+          )}
+          {page === "chat" && (
+            <Chatroom onNavigate={setPage} />
           )}
           {page === "security" && (
             <Security profile={profile} onRefresh={loadData} />

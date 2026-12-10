@@ -31,6 +31,7 @@ class RegistrationSession(Base):
     date_of_birth = Column(String, nullable=False)
     country = Column(String, nullable=False)
     password_hash = Column(String, nullable=False)
+    
 
     # Step 2: Email & Phone OTP Verification
     email_otp = Column(String, nullable=True)
@@ -77,6 +78,7 @@ class User(Base):
     # Tier & KYC
     tier = Column(Integer, default=1)  # 1=Starter, 2=Verified, 3=Premier
     kyc_status = Column(String, default="unverified")  # unverified | pending_review | verified
+    role = Column(String, default="user")  # user | support
 
     created_at = Column(DateTime(timezone=True), default=utcnow)
 
@@ -188,3 +190,41 @@ class AuditLog(Base):
     created_at = Column(DateTime(timezone=True), default=utcnow)
 
     user = relationship("User", back_populates="audit_logs")
+
+
+class ChatMessage(Base):
+    __tablename__ = "chat_messages"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), index=True, nullable=False)
+    sender_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    sender_role = Column(String, nullable=False)  # user | support
+    sender_name = Column(String, nullable=False)
+    message = Column(Text, nullable=False)
+    created_at = Column(DateTime(timezone=True), default=utcnow)
+
+
+class WithdrawalCoupon(Base):
+    __tablename__ = "withdrawal_coupons"
+
+    id = Column(Integer, primary_key=True, index=True)
+    code = Column(String, unique=True, index=True, nullable=False)
+    user_id = Column(Integer, ForeignKey("users.id"), index=True, nullable=False)
+    issued_by_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    used = Column(Boolean, default=False)
+    used_at = Column(DateTime(timezone=True), nullable=True)
+    expires_at = Column(DateTime(timezone=True), nullable=False)
+    created_at = Column(DateTime(timezone=True), default=utcnow)
+
+
+class CustomerCareLog(Base):
+    __tablename__ = "customer_care_logs"
+
+    id = Column(Integer, primary_key=True, index=True)
+    agent_id = Column(Integer, ForeignKey("users.id"), index=True, nullable=False)
+    agent_name = Column(String, nullable=False)
+    target_user_id = Column(Integer, ForeignKey("users.id"), index=True, nullable=True)
+    target_user_email = Column(String, nullable=True)
+    action = Column(String, nullable=False)  # SUPPORT_MESSAGE_SENT | COUPON_ISSUED | WITHDRAWAL_COUPON_USED
+    detail = Column(Text, nullable=False)
+    created_at = Column(DateTime(timezone=True), default=utcnow)

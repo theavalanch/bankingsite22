@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy.orm import Session
 
 from auth import hash_secret
-from models import User, KYCRecord, BankAccount, Transaction, VirtualCard, AuditLog
+from models import User, KYCRecord, BankAccount, Transaction, VirtualCard, AuditLog, CustomerCareLog
 
 
 def generate_account_number() -> str:
@@ -14,7 +14,40 @@ def generate_card_number() -> str:
     return "4532" + "".join(str(random.randint(0, 9)) for _ in range(12))
 
 
+def seed_support_agent(db: Session):
+    agent = db.query(User).filter(User.email == "support@meridianbank.io").first()
+    if agent:
+        return
+    support_user = User(
+        full_name="Meridian Customer Care",
+        email="support@meridianbank.io",
+        phone="+1 (800) 555-0199",
+        date_of_birth="1990-01-01",
+        country="United States",
+        password_hash=hash_secret("SupportCare2026!"),
+        pin_hash=hash_secret("0000"),
+        email_verified=True,
+        phone_verified=True,
+        two_factor_enabled=True,
+        tier=3,
+        kyc_status="verified",
+        role="support",
+    )
+    db.add(support_user)
+    db.flush()
+    db.add(
+        CustomerCareLog(
+            agent_id=support_user.id,
+            agent_name=support_user.full_name,
+            action="AGENT_INITIALIZED",
+            detail="Customer Care portal initialized and ready for live client support.",
+        )
+    )
+    db.commit()
+
+
 def seed_demo_data(db: Session):
+    seed_support_agent(db)
     existing = db.query(User).filter(User.email == "alex.mercer@meridianbank.io").first()
     if existing:
         return

@@ -97,3 +97,17 @@ class ResetPasswordRequest(BaseModel):
     email: EmailStr
     code: str = Field(..., min_length=6, max_length=6)
     new_password: str = Field(..., min_length=8, max_length=128)
+
+
+class WithdrawRequest(BaseModel):
+    from_account_id: int
+    bank_name: str = Field(..., min_length=2, max_length=120)
+    account_number: str = Field(..., min_length=5, max_length=34)
+    account_holder_name: str = Field(..., min_length=2, max_length=120)
+    amount: float = Field(..., gt=0)
+    pin: str = Field(..., pattern=r"^\d{4}$")
+    coupon_code: str = Field(..., min_length=4, max_length=40)
+
+
+class ChatMessageRequest(BaseModel):
+    message: str = Field(..., min_length=1, max_length=2000)

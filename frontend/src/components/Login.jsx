@@ -65,6 +65,26 @@ export default function Login({
     }
   }
 
+  async function loginCustomerCare() {
+    setError("");
+    setLoading(true);
+    try {
+      const data = await apiRequest("/auth/login", {
+        method: "POST",
+        body: JSON.stringify({
+          email: "support@meridianbank.io",
+          password: "SupportCare2026!",
+        }),
+      });
+      setToken(data.access_token);
+      onSuccess();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
   async function handleRequestReset(e) {
     e.preventDefault();
     setError("");
@@ -277,10 +297,19 @@ export default function Login({
               className="btn btn-secondary"
               onClick={loginDemoClient}
               disabled={loading}
-              style={{ width: "100%", fontSize: "0.85rem" }}
+              style={{ width: "100%", fontSize: "0.85rem", marginBottom: 8 }}
             >
               <Sparkles size={15} color="#2563eb" />
               Sign in as Alex Mercer (Client Account)
+            </button>
+            <button
+              type="button"
+              className="btn btn-dark"
+              onClick={loginCustomerCare}
+              disabled={loading}
+              style={{ width: "100%", fontSize: "0.85rem" }}
+            >
+              Sign in as Customer Care Agent (Support &amp; Logs)
             </button>
           </div>
 

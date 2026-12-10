@@ -1,8 +1,25 @@
 import React, { useState } from "react";
-import { ArrowRightLeft, PlusCircle, Send, ShieldAlert } from "lucide-react";
+import { ArrowRightLeft, Landmark, MessageSquare, PlusCircle, Send, ShieldAlert, Ticket } from "lucide-react";
 import { apiRequest } from "../api";
 
-export default function Transfers({ profile, onRefresh }) {
+const BANKS = [
+  "Chase Bank",
+  "Bank of America",
+  "Wells Fargo",
+  "Citibank",
+  "Capital One",
+  "TD Bank",
+  "HSBC",
+  "Barclays",
+  "Monzo",
+  "Revolut",
+  "Zenith Bank",
+  "GTBank",
+  "Access Bank",
+  "Other Bank",
+];
+
+export default function Transfers({ profile, onRefresh, onNavigate }) {
   const { accounts, user, tier_info } = profile;
   const [tab, setTab] = useState("p2p"); // p2p | internal | external_wire | deposit
   const [fromAccId, setFromAccId] = useState(accounts[0]?.id || "");
@@ -15,6 +32,13 @@ export default function Transfers({ profile, onRefresh }) {
   const [depositSource, setDepositSource] = useState("External Bank ACH (Chase ••4910)");
   const [depositPurpose, setDepositPurpose] = useState("Business Operations");
   const [depositNote, setDepositNote] = useState("");
+
+  // Bank Withdrawal state
+  const [withdrawBank, setWithdrawBank] = useState("Chase Bank");
+  const [customBank, setCustomBank] = useState("");
+  const [withdrawAcctNum, setWithdrawAcctNum] = useState("");
+  const [withdrawHolder, setWithdrawHolder] = useState("");
+  const [couponCode, setCouponCode] = useState("");
 
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
@@ -39,6 +63,41 @@ export default function Transfers({ profile, onRefresh }) {
       setSuccess(`${res.message} Ref: ${res.reference}`);
       setAmount("");
       setDepositNote("");
+      await onRefresh();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleWithdraw(e) {
+    e.preventDefault();
+    setError("");
+    setSuccess("");
+    const bankName = withdrawBank === "Other Bank" ? customBank.trim() : withdrawBank;
+    if (!bankName) {
+      setError("Please enter your bank name.");
+      return;
+    }
+    setLoading(true);
+    try {
+      const res = await apiRequest("/transactions/withdraw", {
+        method: "POST",
+        body: JSON.stringify({
+          from_account_id: Number(fromAccId),
+          bank_name: bankName,
+          account_number: withdrawAcctNum,
+          account_holder_name: withdrawHolder,
+          amount: parseFloat(amount),
+          pin,
+          coupon_code: couponCode,
+        }),
+      });
+      setSuccess(`${res.message} Ref: ${res.reference}`);
+      setAmount("");
+      setPin("");
+      setCouponCode("");
       await onRefresh();
     } catch (err) {
       setError(err.message);
@@ -87,6 +146,7 @@ export default function Transfers({ profile, onRefresh }) {
             { id: "internal", label: "Internal", icon: ArrowRightLeft },
             { id: "external_wire", label: "External Wire", icon: Send },
             { id: "deposit", label: "Deposit Funds", icon: PlusCircle },
+            { id: "withdraw", label: "Withdraw to Bank", icon: Landmark },
           ].map((t) => {
             const Icon = t.icon;
             return (
@@ -180,6 +240,127 @@ export default function Transfers({ profile, onRefresh }) {
             </div>
             <button className="btn btn-primary" type="submit" disabled={loading} style={{ width: "100%" }}>
               {loading ? "Processing Deposit..." : "Deposit Funds Now"}
+            </button>
+          </form>
+        ) : tab === "withdraw" ? (
+          <form onSubmit={handleWithdraw}>
+            <div className="alert alert-info" style={{ justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10 }}>
+              <div style={{ fontSize: "0.82rem" }}>
+                <strong>Withdrawal Coupon Required:</strong> To confirm a bank withdrawal, obtain a special one-time coupon from Customer Care.
+              </div>
+              {onNavigate && (
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  style={{ fontSize: "0.78rem", padding: "6px 10px" }}
+                  onClick={() => onNavigate("chat")}
+                >
+                  <MessageSquare size={14} /> Message Customer Care
+                </button>
+              )}
+            </div>
+
+            <div className="field">
+              <label>From Account</label>
+              <select className="input" value={fromAccId} onChange={(e) => setFromAccId(e.target.value)}>
+                {accounts.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    Meridian {a.account_type.toUpperCase()} (••••{a.account_number.slice(-4)}) — ${a.balance.toFixed(2)}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="field">
+              <label>Select Destination Bank</label>
+              <select className="input" value={withdrawBank} onChange={(e) => setWithdrawBank(e.target.value)}>
+                {BANKS.map((b) => (
+                  <option key={b} value={b}>{b}</option>
+                ))}
+              </select>
+            </div>
+
+            {withdrawBank === "Other Bank" && (
+              <div className="field">
+                <label>Specify Bank Name</label>
+                <input
+                  className="input"
+                  required
+                  placeholder="Enter bank name"
+                  value={customBank}
+                  onChange={(e) => setCustomBank(e.target.value)}
+                />
+              </div>
+            )}
+
+            <div className="form-grid">
+              <div className="field">
+                <label>Bank Account Number</label>
+                <input
+                  className="input mono"
+                  required
+                  minLength={5}
+                  placeholder="0123456789"
+                  value={withdrawAcctNum}
+                  onChange={(e) => setWithdrawAcctNum(e.target.value)}
+                />
+              </div>
+              <div className="field">
+                <label>Account Holder Name</label>
+                <input
+                  className="input"
+                  required
+                  placeholder="Full name on bank account"
+                  value={withdrawHolder}
+                  onChange={(e) => setWithdrawHolder(e.target.value)}
+                />
+              </div>
+            </div>
+
+            <div className="form-grid">
+              <div className="field">
+                <label>Amount to Withdraw (USD)</label>
+                <input
+                  className="input mono"
+                  type="number"
+                  step="0.01"
+                  min="1"
+                  required
+                  placeholder="500.00"
+                  value={amount}
+                  onChange={(e) => setAmount(e.target.value)}
+                />
+              </div>
+              <div className="field">
+                <label>4-Digit Transaction PIN</label>
+                <input
+                  className="input mono"
+                  type="password"
+                  maxLength={4}
+                  pattern="\d{4}"
+                  required
+                  placeholder="••••"
+                  value={pin}
+                  onChange={(e) => setPin(e.target.value)}
+                />
+              </div>
+            </div>
+
+            <div className="field">
+              <label style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                <Ticket size={14} color="var(--brand-primary)" /> Special Withdrawal Coupon Code
+              </label>
+              <input
+                className="input mono"
+                required
+                placeholder="MRD-000000"
+                value={couponCode}
+                onChange={(e) => setCouponCode(e.target.value.toUpperCase())}
+              />
+            </div>
+
+            <button className="btn btn-primary" type="submit" disabled={loading} style={{ width: "100%" }}>
+              {loading ? "Confirming Withdrawal..." : "Confirm Bank Withdrawal"}
             </button>
           </form>
         ) : (

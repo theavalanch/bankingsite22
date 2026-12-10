@@ -18,6 +18,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fpdf import FPDF
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from auth import create_access_token, get_current_user, hash_secret, verify_secret
@@ -25,17 +26,21 @@ from database import Base, SessionLocal, engine, get_db
 from models import (
     AuditLog,
     BankAccount,
+    ChatMessage,
+    CustomerCareLog,
     KYCRecord,
     PasswordResetToken,
     RegistrationSession,
     Transaction,
     User,
     VirtualCard,
+    WithdrawalCoupon,
 )
 from schemas import (
     CardUpdateRequest,
     ChangePasswordRequest,
     ChangePinRequest,
+    ChatMessageRequest,
     DepositRequest,
     LoginRequest,
     PasswordResetCompleteRequest,
@@ -46,6 +51,7 @@ from schemas import (
     Step4CompleteRequest,
     Tier3UpgradeRequest,
     TransferRequest,
+    WithdrawRequest,
 )
 from seed import generate_account_number, generate_card_number, seed_demo_data
 from tiers import TIERS, get_tier_info
@@ -68,6 +74,16 @@ app.add_middleware(
 
 @app.on_event("startup")
 def on_startup():
+    # Ensure new columns exist on pre-existing SQLite/Postgres databases
+    with engine.begin() as conn:
+        dialect = engine.dialect.name
+        if dialect == "sqlite":
+            cols = [row[1] for row in conn.execute(text("PRAGMA table_info(users)")).fetchall()]
+            if "role" not in cols:
+                conn.execute(text("ALTER TABLE users ADD COLUMN role VARCHAR DEFAULT 'user'"))
+        else:
+            conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS role VARCHAR DEFAULT 'user'"))
+
     db = SessionLocal()
     try:
         seed_demo_data(db)
@@ -729,6 +745,7 @@ def get_me(current_user: User = Depends(get_current_user), db: Session = Depends
             "two_factor_enabled": current_user.two_factor_enabled,
             "tier": current_user.tier,
             "kyc_status": current_user.kyc_status,
+            "role": current_user.role or "user",
             "created_at": current_user.created_at,
         },
         "tier_info": tier_info,
@@ -1124,6 +1141,377 @@ def transfer_funds(
     )
     db.commit()
     return {"message": f"Wire transfer of ${amount:,.2f} to {dest_name} completed.", "reference": ref}
+
+
+@app.post("/api/transactions/withdraw")
+def withdraw_to_bank(
+    payload: WithdrawRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if not verify_secret(payload.pin, current_user.pin_hash):
+        raise HTTPException(status_code=403, detail="Invalid 4-digit Transaction PIN.")
+
+    from_acc = (
+        db.query(BankAccount)
+        .filter(
+            BankAccount.id == payload.from_account_id,
+            BankAccount.user_id == current_user.id,
+        )
+        .first()
+    )
+    if not from_acc:
+        raise HTTPException(status_code=404, detail="Source account not found.")
+
+    amount = round(payload.amount, 2)
+    if from_acc.balance < amount:
+        raise HTTPException(status_code=400, detail="Insufficient funds in source account.")
+
+    tier_info = get_tier_info(current_user.tier)
+    daily_used, monthly_used = get_transfer_usage(db, current_user.id)
+    if daily_used + amount > tier_info["daily_transfer_limit"]:
+        raise HTTPException(
+            status_code=403,
+            detail=f"Exceeds {tier_info['name']} daily limit of ${tier_info['daily_transfer_limit']:,.2f}.",
+        )
+    if monthly_used + amount > tier_info["monthly_transfer_limit"]:
+        raise HTTPException(
+            status_code=403,
+            detail=f"Exceeds {tier_info['name']} monthly limit of ${tier_info['monthly_transfer_limit']:,.2f}.",
+        )
+
+    code_clean = payload.coupon_code.strip().upper()
+    coupon = (
+        db.query(WithdrawalCoupon)
+        .filter(
+            WithdrawalCoupon.code == code_clean,
+            WithdrawalCoupon.user_id == current_user.id,
+        )
+        .first()
+    )
+    now = datetime.now(timezone.utc)
+    exp = ensure_utc(coupon.expires_at) if coupon else None
+    if not coupon or coupon.used or not exp or now > exp:
+        raise HTTPException(
+            status_code=403,
+            detail="Invalid or expired withdrawal coupon. Message Customer Care in the Chatroom to obtain a valid coupon.",
+        )
+
+    coupon.used = True
+    coupon.used_at = now
+    from_acc.balance = round(from_acc.balance - amount, 2)
+    ref = generate_tx_ref()
+    acct_last4 = payload.account_number.strip()[-4:]
+    bank_label = f"{payload.bank_name.strip()} (••{acct_last4})"
+
+    db.add(
+        Transaction(
+            reference=ref,
+            user_id=current_user.id,
+            account_id=from_acc.id,
+            tx_type="transfer_out",
+            amount=amount,
+            direction="debit",
+            counterparty=bank_label,
+            description=f"Bank Withdrawal to {payload.account_holder_name.strip()} ({payload.bank_name.strip()})",
+            category="Bank Withdrawal",
+            status="completed",
+        )
+    )
+    db.add(
+        AuditLog(
+            user_id=current_user.id,
+            event="BANK_WITHDRAWAL",
+            detail=f"Withdrew ${amount:,.2f} to {bank_label} using coupon {code_clean}.",
+        )
+    )
+    db.add(
+        CustomerCareLog(
+            agent_id=coupon.issued_by_id,
+            agent_name="System / Coupon Verification",
+            target_user_id=current_user.id,
+            target_user_email=current_user.email,
+            action="WITHDRAWAL_COUPON_USED",
+            detail=f"Client redeemed coupon {code_clean} for ${amount:,.2f} withdrawal to {bank_label}.",
+        )
+    )
+    db.commit()
+
+    return {
+        "message": f"Withdrawal of ${amount:,.2f} to {bank_label} confirmed.",
+        "reference": ref,
+        "new_balance": from_acc.balance,
+    }
+
+
+# ---------------------------------------------------------------------------
+# LIVE CHATROOM & CUSTOMER CARE CONSOLE (COUPON ISSUANCE + SUPPORT LOGS)
+# ---------------------------------------------------------------------------
+
+def require_support(current_user: User = Depends(get_current_user)) -> User:
+    if (current_user.role or "user") != "support":
+        raise HTTPException(status_code=403, detail="Customer Care staff access only.")
+    return current_user
+
+
+@app.get("/api/chat/messages")
+def get_my_chat_messages(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    msgs = (
+        db.query(ChatMessage)
+        .filter(ChatMessage.user_id == current_user.id)
+        .order_by(ChatMessage.created_at.asc())
+        .all()
+    )
+    now = datetime.now(timezone.utc)
+    active_coupons = [
+        c.code
+        for c in db.query(WithdrawalCoupon)
+        .filter(
+            WithdrawalCoupon.user_id == current_user.id,
+            WithdrawalCoupon.used.is_(False),
+        )
+        .order_by(WithdrawalCoupon.created_at.desc())
+        .all()
+        if ensure_utc(c.expires_at) and ensure_utc(c.expires_at) > now
+    ]
+    return {
+        "messages": [
+            {
+                "id": m.id,
+                "sender_role": m.sender_role,
+                "sender_name": m.sender_name,
+                "message": m.message,
+                "created_at": m.created_at,
+            }
+            for m in msgs
+        ],
+        "active_coupons": active_coupons,
+    }
+
+
+@app.post("/api/chat/messages")
+def send_my_chat_message(
+    payload: ChatMessageRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    msg = ChatMessage(
+        user_id=current_user.id,
+        sender_id=current_user.id,
+        sender_role="user",
+        sender_name=current_user.full_name,
+        message=payload.message.strip(),
+    )
+    db.add(msg)
+    db.commit()
+    db.refresh(msg)
+    return {
+        "id": msg.id,
+        "sender_role": msg.sender_role,
+        "sender_name": msg.sender_name,
+        "message": msg.message,
+        "created_at": msg.created_at,
+    }
+
+
+@app.get("/api/support/threads")
+def list_support_threads(
+    agent: User = Depends(require_support),
+    db: Session = Depends(get_db),
+):
+    users = (
+        db.query(User)
+        .filter(User.role != "support")
+        .order_by(User.created_at.desc())
+        .all()
+    )
+    now = datetime.now(timezone.utc)
+    threads = []
+    for u in users:
+        msgs = (
+            db.query(ChatMessage)
+            .filter(ChatMessage.user_id == u.id)
+            .order_by(ChatMessage.created_at.desc())
+            .all()
+        )
+        last_msg = msgs[0] if msgs else None
+        active_coupon = next(
+            (
+                c.code
+                for c in db.query(WithdrawalCoupon)
+                .filter(
+                    WithdrawalCoupon.user_id == u.id,
+                    WithdrawalCoupon.used.is_(False),
+                )
+                .order_by(WithdrawalCoupon.created_at.desc())
+                .all()
+                if ensure_utc(c.expires_at) and ensure_utc(c.expires_at) > now
+            ),
+            None,
+        )
+        threads.append(
+            {
+                "user_id": u.id,
+                "full_name": u.full_name,
+                "email": u.email,
+                "tier": u.tier,
+                "kyc_status": u.kyc_status,
+                "message_count": len(msgs),
+                "last_message": last_msg.message if last_msg else None,
+                "last_sender_role": last_msg.sender_role if last_msg else None,
+                "last_at": last_msg.created_at if last_msg else u.created_at,
+                "active_coupon": active_coupon,
+            }
+        )
+    threads.sort(key=lambda t: t["message_count"] > 0, reverse=True)
+    return {"threads": threads}
+
+
+@app.get("/api/support/threads/{user_id}/messages")
+def get_support_thread_messages(
+    user_id: int,
+    agent: User = Depends(require_support),
+    db: Session = Depends(get_db),
+):
+    target = db.query(User).filter(User.id == user_id).first()
+    if not target:
+        raise HTTPException(status_code=404, detail="Client not found.")
+    msgs = (
+        db.query(ChatMessage)
+        .filter(ChatMessage.user_id == user_id)
+        .order_by(ChatMessage.created_at.asc())
+        .all()
+    )
+    return {
+        "client": {
+            "id": target.id,
+            "full_name": target.full_name,
+            "email": target.email,
+            "tier": target.tier,
+            "kyc_status": target.kyc_status,
+        },
+        "messages": [
+            {
+                "id": m.id,
+                "sender_role": m.sender_role,
+                "sender_name": m.sender_name,
+                "message": m.message,
+                "created_at": m.created_at,
+            }
+            for m in msgs
+        ],
+    }
+
+
+@app.post("/api/support/threads/{user_id}/messages")
+def send_support_message(
+    user_id: int,
+    payload: ChatMessageRequest,
+    agent: User = Depends(require_support),
+    db: Session = Depends(get_db),
+):
+    target = db.query(User).filter(User.id == user_id).first()
+    if not target:
+        raise HTTPException(status_code=404, detail="Client not found.")
+
+    msg = ChatMessage(
+        user_id=target.id,
+        sender_id=agent.id,
+        sender_role="support",
+        sender_name=agent.full_name,
+        message=payload.message.strip(),
+    )
+    db.add(msg)
+    db.add(
+        CustomerCareLog(
+            agent_id=agent.id,
+            agent_name=agent.full_name,
+            target_user_id=target.id,
+            target_user_email=target.email,
+            action="SUPPORT_MESSAGE_SENT",
+            detail=f"Sent chat message to {target.full_name}: {payload.message.strip()[:120]}",
+        )
+    )
+    db.commit()
+    db.refresh(msg)
+    return {
+        "id": msg.id,
+        "sender_role": msg.sender_role,
+        "sender_name": msg.sender_name,
+        "message": msg.message,
+        "created_at": msg.created_at,
+    }
+
+
+@app.post("/api/support/threads/{user_id}/issue-coupon")
+def issue_withdrawal_coupon(
+    user_id: int,
+    agent: User = Depends(require_support),
+    db: Session = Depends(get_db),
+):
+    target = db.query(User).filter(User.id == user_id).first()
+    if not target:
+        raise HTTPException(status_code=404, detail="Client not found.")
+
+    code = f"MRD-{random.randint(100000, 999999)}"
+    expires = datetime.now(timezone.utc) + timedelta(hours=24)
+    coupon = WithdrawalCoupon(
+        code=code,
+        user_id=target.id,
+        issued_by_id=agent.id,
+        expires_at=expires,
+    )
+    db.add(coupon)
+
+    msg = ChatMessage(
+        user_id=target.id,
+        sender_id=agent.id,
+        sender_role="support",
+        sender_name=agent.full_name,
+        message=f"Your one-time Bank Withdrawal Coupon is: {code} (valid for 24 hours). Enter this code in Transfers -> Withdraw to Bank to confirm your withdrawal.",
+    )
+    db.add(msg)
+    db.add(
+        CustomerCareLog(
+            agent_id=agent.id,
+            agent_name=agent.full_name,
+            target_user_id=target.id,
+            target_user_email=target.email,
+            action="COUPON_ISSUED",
+            detail=f"Issued withdrawal coupon {code} to {target.full_name} ({target.email}).",
+        )
+    )
+    db.commit()
+    return {"code": code, "expires_at": expires, "message": f"Coupon {code} issued and sent in chatroom."}
+
+
+@app.get("/api/support/logs")
+def get_customer_care_logs(
+    agent: User = Depends(require_support),
+    db: Session = Depends(get_db),
+):
+    logs = (
+        db.query(CustomerCareLog)
+        .order_by(CustomerCareLog.created_at.desc())
+        .limit(100)
+        .all()
+    )
+    return {
+        "logs": [
+            {
+                "id": log.id,
+                "agent_name": log.agent_name,
+                "target_user_email": log.target_user_email,
+                "action": log.action,
+                "detail": log.detail,
+                "created_at": log.created_at,
+            }
+            for log in logs
+        ]
+    }
 
 
 # ---------------------------------------------------------------------------
