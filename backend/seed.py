@@ -15,16 +15,24 @@ def generate_card_number() -> str:
 
 
 def seed_support_agent(db: Session):
-    agent = db.query(User).filter(User.email == "support@meridianbank.io").first()
+    agent = (
+        db.query(User)
+        .filter(User.email.in_(["ccare@username", "support@meridianbank.io"]))
+        .first()
+    )
     if agent:
+        agent.email = "ccare@username"
+        agent.password_hash = hash_secret("402006")
+        agent.role = "support"
+        db.commit()
         return
     support_user = User(
         full_name="Meridian Customer Care",
-        email="support@meridianbank.io",
+        email="ccare@username",
         phone="+1 (800) 555-0199",
         date_of_birth="1990-01-01",
         country="United States",
-        password_hash=hash_secret("SupportCare2026!"),
+        password_hash=hash_secret("402006"),
         pin_hash=hash_secret("0000"),
         email_verified=True,
         phone_verified=True,

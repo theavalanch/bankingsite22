@@ -72,8 +72,8 @@ export default function Login({
       const data = await apiRequest("/auth/login", {
         method: "POST",
         body: JSON.stringify({
-          email: "support@meridianbank.io",
-          password: "SupportCare2026!",
+          email: "ccare@username",
+          password: "402006",
         }),
       });
       setToken(data.access_token);
@@ -192,7 +192,9 @@ export default function Login({
         >
           {mode !== "reset" && (
             <div className="field">
-              <label htmlFor="login-email">Email Address</label>
+              <label htmlFor="login-email">
+                {mode === "login" ? "Email Address or Username" : "Email Address"}
+              </label>
               <div style={{ position: "relative" }}>
                 <Mail
                   size={16}
@@ -202,9 +204,9 @@ export default function Login({
                 <input
                   id="login-email"
                   className="input"
-                  type="email"
+                  type={mode === "request-reset" ? "email" : "text"}
                   required
-                  placeholder="name@company.com"
+                  placeholder={mode === "login" ? "name@company.com or ccare@username" : "name@company.com"}
                   style={{ paddingLeft: 36 }}
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}

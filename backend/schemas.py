@@ -31,7 +31,7 @@ class Step4CompleteRequest(BaseModel):
 
 
 class LoginRequest(BaseModel):
-    email: EmailStr
+    email: str = Field(..., min_length=3, max_length=160)
     password: str
 
 
