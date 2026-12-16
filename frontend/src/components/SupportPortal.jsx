@@ -1,14 +1,20 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { ClipboardList, MessageSquare, Send, Ticket, Users } from "lucide-react";
+import { ArrowLeftRight, ClipboardList, MessageSquare, Send, Ticket, Users } from "lucide-react";
 import { apiRequest } from "../api";
 
 export default function SupportPortal() {
-  const [tab, setTab] = useState("chatroom"); // chatroom | logs
+  const [tab, setTab] = useState("chatroom"); // chatroom | withdrawals | logs
   const [threads, setThreads] = useState([]);
   const [selectedUserId, setSelectedUserId] = useState(null);
   const [messages, setMessages] = useState([]);
   const [clientInfo, setClientInfo] = useState(null);
   const [logs, setLogs] = useState([]);
+  const [withdrawals, setWithdrawals] = useState([]);
+  const [wSearch, setWSearch] = useState("");
+  const [newWUserId, setNewWUserId] = useState("");
+  const [newWBank, setNewWBank] = useState("Chase Bank");
+  const [newWAmount, setNewWAmount] = useState("");
+  const [newWStatus, setNewWStatus] = useState("pending");
   const [reply, setReply] = useState("");
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
@@ -48,16 +54,27 @@ export default function SupportPortal() {
     }
   }, []);
 
+  const loadWithdrawals = useCallback(async () => {
+    try {
+      const data = await apiRequest("/support/withdrawals");
+      setWithdrawals(data.withdrawals || []);
+    } catch {
+      // ignore
+    }
+  }, []);
+
   useEffect(() => {
     loadThreads();
     loadLogs();
+    loadWithdrawals();
     const id = setInterval(() => {
       loadThreads();
       loadMessages();
       if (tab === "logs") loadLogs();
+      if (tab === "withdrawals") loadWithdrawals();
     }, 4000);
     return () => clearInterval(id);
-  }, [loadThreads, loadMessages, loadLogs, tab]);
+  }, [loadThreads, loadMessages, loadLogs, loadWithdrawals, tab]);
 
   useEffect(() => {
     loadMessages();
@@ -105,6 +122,53 @@ export default function SupportPortal() {
     }
   }
 
+  async function handleToggleWithdrawalStatus(tx) {
+    const nextStatus = tx.status === "pending" ? "completed" : "pending";
+    setError("");
+    setNotice("");
+    setLoading(true);
+    try {
+      const res = await apiRequest(`/support/withdrawals/${tx.id}/status`, {
+        method: "PATCH",
+        body: JSON.stringify({ status: nextStatus }),
+      });
+      setNotice(res.message);
+      await Promise.all([loadWithdrawals(), loadLogs()]);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleAdminCreateWithdrawal(e) {
+    e.preventDefault();
+    const uid = Number(newWUserId || threads[0]?.user_id);
+    if (!uid) return;
+    setError("");
+    setNotice("");
+    setLoading(true);
+    try {
+      const res = await apiRequest("/support/withdrawals", {
+        method: "POST",
+        body: JSON.stringify({
+          user_id: uid,
+          bank_name: newWBank,
+          account_number: "00004821",
+          amount: parseFloat(newWAmount),
+          status: newWStatus,
+        }),
+      });
+      setNotice(res.message);
+      setNewWAmount("");
+      await Promise.all([loadWithdrawals(), loadLogs()]);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
       <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
@@ -114,6 +178,16 @@ export default function SupportPortal() {
           onClick={() => setTab("chatroom")}
         >
           <MessageSquare size={16} /> Client Chatroom
+        </button>
+        <button
+          type="button"
+          className={`btn ${tab === "withdrawals" ? "btn-primary" : "btn-secondary"}`}
+          onClick={() => {
+            setTab("withdrawals");
+            loadWithdrawals();
+          }}
+        >
+          <ArrowLeftRight size={16} /> Manage Withdrawals
         </button>
         <button
           type="button"
@@ -249,6 +323,138 @@ export default function SupportPortal() {
                 <Send size={16} /> Send
               </button>
             </form>
+          </div>
+        </div>
+      ) : tab === "withdrawals" ? (
+        <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
+          <div className="card">
+            <h3 style={{ fontSize: "1rem", fontWeight: 700, marginBottom: 10 }}>
+              Record Withdrawal for Client
+            </h3>
+            <form onSubmit={handleAdminCreateWithdrawal} className="form-grid" style={{ alignItems: "end" }}>
+              <div className="field" style={{ marginBottom: 0 }}>
+                <label>Select Client</label>
+                <select
+                  className="input"
+                  value={newWUserId || threads[0]?.user_id || ""}
+                  onChange={(e) => setNewWUserId(e.target.value)}
+                >
+                  {threads.map((t) => (
+                    <option key={t.user_id} value={t.user_id}>
+                      {t.full_name} ({t.email})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="field" style={{ marginBottom: 0 }}>
+                <label>Bank Name</label>
+                <input className="input" required value={newWBank} onChange={(e) => setNewWBank(e.target.value)} />
+              </div>
+              <div className="field" style={{ marginBottom: 0 }}>
+                <label>Amount (USD)</label>
+                <input
+                  className="input mono"
+                  type="number"
+                  step="0.01"
+                  min="1"
+                  required
+                  placeholder="500.00"
+                  value={newWAmount}
+                  onChange={(e) => setNewWAmount(e.target.value)}
+                />
+              </div>
+              <div className="field" style={{ marginBottom: 0 }}>
+                <label>Initial Status</label>
+                <select className="input" value={newWStatus} onChange={(e) => setNewWStatus(e.target.value)}>
+                  <option value="pending">Pending</option>
+                  <option value="completed">Successful</option>
+                </select>
+              </div>
+              <button className="btn btn-primary" type="submit" disabled={loading || threads.length === 0}>
+                Add Withdrawal
+              </button>
+            </form>
+          </div>
+
+          <div className="card">
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, marginBottom: 14, flexWrap: "wrap" }}>
+              <div>
+                <h3 style={{ fontSize: "1.05rem", fontWeight: 700 }}>All Client Withdrawals</h3>
+                <p style={{ fontSize: "0.82rem", color: "var(--text-muted)" }}>
+                  Switch any client withdrawal between Pending and Successful
+                </p>
+              </div>
+              <input
+                className="input"
+                placeholder="Filter by client name, email, bank..."
+                style={{ maxWidth: 260, fontSize: "0.85rem" }}
+                value={wSearch}
+                onChange={(e) => setWSearch(e.target.value)}
+              />
+            </div>
+
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Client</th>
+                    <th>Bank / Reference</th>
+                    <th>Amount</th>
+                    <th>Status</th>
+                    <th style={{ textAlign: "right" }}>Switch Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {withdrawals
+                    .filter((w) => {
+                      if (!wSearch.trim()) return true;
+                      const q = wSearch.toLowerCase();
+                      return (
+                        w.user_name.toLowerCase().includes(q) ||
+                        w.user_email.toLowerCase().includes(q) ||
+                        w.counterparty.toLowerCase().includes(q) ||
+                        w.reference.toLowerCase().includes(q)
+                      );
+                    })
+                    .map((w) => (
+                      <tr key={w.id}>
+                        <td>
+                          <div style={{ fontWeight: 600 }}>{w.user_name}</div>
+                          <div style={{ fontSize: "0.76rem", color: "var(--text-muted)" }}>{w.user_email}</div>
+                        </td>
+                        <td>
+                          <div>{w.counterparty}</div>
+                          <div className="mono" style={{ fontSize: "0.76rem", color: "var(--text-muted)" }}>{w.reference}</div>
+                        </td>
+                        <td className="mono" style={{ fontWeight: 700 }}>${w.amount.toFixed(2)}</td>
+                        <td>
+                          <span className={`badge ${w.status === "pending" ? "badge-amber" : "badge-emerald"}`}>
+                            {w.status === "pending" ? "Pending" : "Successful"}
+                          </span>
+                        </td>
+                        <td style={{ textAlign: "right" }}>
+                          <button
+                            type="button"
+                            className={`btn ${w.status === "pending" ? "btn-primary" : "btn-secondary"}`}
+                            style={{ fontSize: "0.78rem", padding: "6px 12px" }}
+                            disabled={loading}
+                            onClick={() => handleToggleWithdrawalStatus(w)}
+                          >
+                            {w.status === "pending" ? "Mark Successful" : "Mark Pending"}
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  {withdrawals.length === 0 && (
+                    <tr>
+                      <td colSpan={5} style={{ textAlign: "center", color: "var(--text-muted)", padding: 24 }}>
+                        No client withdrawals recorded yet.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       ) : (

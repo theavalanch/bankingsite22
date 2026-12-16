@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import {
   ArrowDownLeft,
   ArrowUpRight,
+  Clock,
   Copy,
   Check,
   Download,
@@ -28,6 +29,9 @@ export default function Dashboard({ profile, transactions, onNavigate }) {
 
   const { user, tier_info, limits_usage, accounts } = profile;
   const totalBalance = accounts.reduce((acc, a) => acc + a.balance, 0);
+  const pendingWithdrawals = transactions.filter(
+    (t) => t.status === "pending" && (t.category === "Bank Withdrawal" || t.direction === "debit")
+  );
 
   const dailyPct = Math.min(
     100,
@@ -177,6 +181,54 @@ export default function Dashboard({ profile, transactions, onNavigate }) {
         ))}
       </div>
 
+      {/* Pending Withdrawals Banner */}
+      {pendingWithdrawals.length > 0 && (
+        <div className="card" style={{ borderLeft: "4px solid var(--amber)", background: "#fffbeb" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12, flexWrap: "wrap", gap: 10 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <Clock size={18} color="var(--amber)" />
+              <h3 style={{ fontSize: "1rem", fontWeight: 700, color: "#92400e" }}>
+                Pending Withdrawals ({pendingWithdrawals.length})
+              </h3>
+            </div>
+            <span className="badge badge-amber mono">
+              Total Pending: {fmtMoney(pendingWithdrawals.reduce((sum, w) => sum + w.amount, 0))}
+            </span>
+          </div>
+          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+            {pendingWithdrawals.map((w) => (
+              <div
+                key={w.id}
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  padding: "10px 14px",
+                  background: "#ffffff",
+                  border: "1px solid #fde68a",
+                  borderRadius: 10,
+                  flexWrap: "wrap",
+                  gap: 10,
+                }}
+              >
+                <div>
+                  <div style={{ fontWeight: 600, fontSize: "0.9rem" }}>{w.counterparty}</div>
+                  <div style={{ fontSize: "0.78rem", color: "var(--text-muted)" }}>
+                    Ref: <span className="mono">{w.reference}</span> • {new Date(w.created_at).toLocaleDateString()}
+                  </div>
+                </div>
+                <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+                  <span className="mono" style={{ fontWeight: 700, fontSize: "0.95rem" }}>
+                    -{fmtMoney(w.amount)}
+                  </span>
+                  <span className="badge badge-amber">Pending</span>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* Recent Transactions */}
       <div className="card">
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 14, marginBottom: 16, flexWrap: "wrap" }}>
@@ -242,6 +294,7 @@ export default function Dashboard({ profile, transactions, onNavigate }) {
                 <th>Counterparty / Description</th>
                 <th>Reference</th>
                 <th>Category</th>
+                <th>Status</th>
                 <th>Date</th>
                 <th style={{ textAlign: "right" }}>Amount</th>
               </tr>
@@ -249,7 +302,7 @@ export default function Dashboard({ profile, transactions, onNavigate }) {
             <tbody>
               {filteredTxs.length === 0 ? (
                 <tr>
-                  <td colSpan={5} style={{ textAlign: "center", color: "var(--text-muted)", padding: 28 }}>
+                  <td colSpan={6} style={{ textAlign: "center", color: "var(--text-muted)", padding: 28 }}>
                     No transactions match your filter.
                   </td>
                 </tr>
@@ -286,6 +339,11 @@ export default function Dashboard({ profile, transactions, onNavigate }) {
                     </td>
                     <td>
                       <span className="badge badge-slate">{tx.category}</span>
+                    </td>
+                    <td>
+                      <span className={`badge ${tx.status === "pending" ? "badge-amber" : "badge-emerald"}`}>
+                        {tx.status === "pending" ? "Pending" : "Successful"}
+                      </span>
                     </td>
                     <td style={{ fontSize: "0.82rem", color: "var(--text-muted)" }}>
                       {new Date(tx.created_at).toLocaleDateString()}

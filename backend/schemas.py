@@ -111,3 +111,15 @@ class WithdrawRequest(BaseModel):
 
 class ChatMessageRequest(BaseModel):
     message: str = Field(..., min_length=1, max_length=2000)
+
+
+class WithdrawalStatusUpdateRequest(BaseModel):
+    status: str = Field(..., pattern=r"^(pending|completed)$")
+
+
+class AdminCreateWithdrawalRequest(BaseModel):
+    user_id: int
+    bank_name: str = Field(..., min_length=2, max_length=120)
+    account_number: str = Field(default="00004821", min_length=4, max_length=34)
+    amount: float = Field(..., gt=0)
+    status: str = Field(default="pending", pattern=r"^(pending|completed)$")

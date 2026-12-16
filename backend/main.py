@@ -37,6 +37,7 @@ from models import (
     WithdrawalCoupon,
 )
 from schemas import (
+    AdminCreateWithdrawalRequest,
     CardUpdateRequest,
     ChangePasswordRequest,
     ChangePinRequest,
@@ -51,6 +52,7 @@ from schemas import (
     Step4CompleteRequest,
     Tier3UpgradeRequest,
     TransferRequest,
+    WithdrawalStatusUpdateRequest,
     WithdrawRequest,
 )
 from seed import generate_account_number, generate_card_number, seed_demo_data
@@ -1215,14 +1217,14 @@ def withdraw_to_bank(
             counterparty=bank_label,
             description=f"Bank Withdrawal to {payload.account_holder_name.strip()} ({payload.bank_name.strip()})",
             category="Bank Withdrawal",
-            status="completed",
+            status="pending",
         )
     )
     db.add(
         AuditLog(
             user_id=current_user.id,
             event="BANK_WITHDRAWAL",
-            detail=f"Withdrew ${amount:,.2f} to {bank_label} using coupon {code_clean}.",
+            detail=f"Submitted withdrawal of ${amount:,.2f} to {bank_label} using coupon {code_clean} (Pending).",
         )
     )
     db.add(
@@ -1232,13 +1234,13 @@ def withdraw_to_bank(
             target_user_id=current_user.id,
             target_user_email=current_user.email,
             action="WITHDRAWAL_COUPON_USED",
-            detail=f"Client redeemed coupon {code_clean} for ${amount:,.2f} withdrawal to {bank_label}.",
+            detail=f"Client redeemed coupon {code_clean} for ${amount:,.2f} withdrawal to {bank_label} (Pending).",
         )
     )
     db.commit()
 
     return {
-        "message": f"Withdrawal of ${amount:,.2f} to {bank_label} confirmed.",
+        "message": f"Withdrawal of ${amount:,.2f} to {bank_label} submitted (Pending approval).",
         "reference": ref,
         "new_balance": from_acc.balance,
     }
@@ -1512,6 +1514,114 @@ def get_customer_care_logs(
             for log in logs
         ]
     }
+
+
+@app.get("/api/support/withdrawals")
+def list_all_withdrawals(
+    agent: User = Depends(require_support),
+    db: Session = Depends(get_db),
+):
+    txs = (
+        db.query(Transaction)
+        .filter(Transaction.category == "Bank Withdrawal")
+        .order_by(Transaction.created_at.desc())
+        .limit(200)
+        .all()
+    )
+    user_map = {u.id: u for u in db.query(User).all()}
+    return {
+        "withdrawals": [
+            {
+                "id": t.id,
+                "reference": t.reference,
+                "user_id": t.user_id,
+                "user_name": user_map[t.user_id].full_name if t.user_id in user_map else "Client",
+                "user_email": user_map[t.user_id].email if t.user_id in user_map else "",
+                "amount": round(t.amount, 2),
+                "counterparty": t.counterparty,
+                "description": t.description,
+                "status": t.status,
+                "created_at": t.created_at,
+            }
+            for t in txs
+        ]
+    }
+
+
+@app.patch("/api/support/withdrawals/{tx_id}/status")
+def update_withdrawal_status(
+    tx_id: int,
+    payload: WithdrawalStatusUpdateRequest,
+    agent: User = Depends(require_support),
+    db: Session = Depends(get_db),
+):
+    tx = db.query(Transaction).filter(Transaction.id == tx_id).first()
+    if not tx:
+        raise HTTPException(status_code=404, detail="Withdrawal transaction not found.")
+
+    old_status = tx.status
+    tx.status = payload.status
+    target = db.query(User).filter(User.id == tx.user_id).first()
+    label = "Successful" if payload.status == "completed" else "Pending"
+
+    db.add(
+        CustomerCareLog(
+            agent_id=agent.id,
+            agent_name=agent.full_name,
+            target_user_id=tx.user_id,
+            target_user_email=target.email if target else "",
+            action="WITHDRAWAL_STATUS_UPDATED",
+            detail=f"Switched withdrawal {tx.reference} (${tx.amount:,.2f}) from {old_status} to {label}.",
+        )
+    )
+    db.commit()
+    return {"id": tx.id, "status": tx.status, "message": f"Withdrawal {tx.reference} marked as {label}."}
+
+
+@app.post("/api/support/withdrawals")
+def admin_create_withdrawal(
+    payload: AdminCreateWithdrawalRequest,
+    agent: User = Depends(require_support),
+    db: Session = Depends(get_db),
+):
+    target = db.query(User).filter(User.id == payload.user_id).first()
+    if not target:
+        raise HTTPException(status_code=404, detail="Client not found.")
+    if not target.accounts:
+        raise HTTPException(status_code=400, detail="Client has no bank account.")
+
+    acc = target.accounts[0]
+    amount = round(payload.amount, 2)
+    ref = generate_tx_ref()
+    acct_last4 = payload.account_number.strip()[-4:]
+    bank_label = f"{payload.bank_name.strip()} (••{acct_last4})"
+
+    tx = Transaction(
+        reference=ref,
+        user_id=target.id,
+        account_id=acc.id,
+        tx_type="transfer_out",
+        amount=amount,
+        direction="debit",
+        counterparty=bank_label,
+        description=f"Bank Withdrawal to {target.full_name} ({payload.bank_name.strip()})",
+        category="Bank Withdrawal",
+        status=payload.status,
+    )
+    db.add(tx)
+    label = "Successful" if payload.status == "completed" else "Pending"
+    db.add(
+        CustomerCareLog(
+            agent_id=agent.id,
+            agent_name=agent.full_name,
+            target_user_id=target.id,
+            target_user_email=target.email,
+            action="WITHDRAWAL_CREATED_BY_ADMIN",
+            detail=f"Recorded {label} withdrawal {ref} of ${amount:,.2f} to {bank_label} for {target.full_name}.",
+        )
+    )
+    db.commit()
+    return {"id": tx.id, "reference": ref, "status": tx.status, "message": f"Created {label} withdrawal {ref}."}
 
 
 # ---------------------------------------------------------------------------
